@@ -9,7 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" href="./assets/favicon/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="./assets/css/styles.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -74,6 +75,6 @@
 
   <dialog id="settingsDialog" class="settings-dialog"><form method="dialog" id="settingsForm"><div class="dialog-top"><div><div class="eyebrow">CONFIGURACIÓN</div><h2>Conexión con el backend</h2></div><button class="close-button" value="cancel" aria-label="Cerrar">×</button></div><label for="apiUrl">URL base de la API</label><input id="apiUrl" type="url" placeholder="https://tu-api.example.com" required><small>Sin / al final. Ejemplo local: http://127.0.0.1:8000</small><label for="vehicleIdInput">ID del vehículo (opcional)</label><input id="vehicleIdInput" type="number" min="1" placeholder="Se seleccionará desde la lista"><div class="dialog-actions"><button class="outline-button" value="cancel">Cancelar</button><button class="primary-button" id="saveSettings" value="default">Guardar conexión</button></div></form></dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="app.js"></script>
+  <script src="./assets/js/app.js"></script>
 </body>
 </html>
