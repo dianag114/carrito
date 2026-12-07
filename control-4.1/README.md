@@ -1,9 +1,7 @@
 # Práctica 4.1 · Control de excavadora IoT
 
 [Aplicación en GitHub Pages](https://dianag114.github.io/carrito/control-4.1/) ·
-[Código fuente](https://github.com/dianag114/carrito/tree/main/control-4.1) ·
-[Evidencias en PDF](assets/evidencias/practica-4-1.pdf) ·
-[Documento editable](assets/evidencias/practica-4-1.docx)
+[Código fuente](https://github.com/dianag114/carrito/tree/main/control-4.1)
 
 Panel responsivo con joystick, botones, secuencias DEMO y una excavadora virtual. El proyecto conserva `index.html` y `assets/` en la raíz de la aplicación. GitHub Pages lo sirve desde la carpeta `control-4.1/` del repositorio.
 
@@ -13,7 +11,7 @@ Panel responsivo con joystick, botones, secuencias DEMO y una excavadora virtual
 python -m http.server 8041
 ```
 
-Abre <http://localhost:8041/> desde la raíz de la aplicación. El navegador carga módulos ES nativos. Ejecuta `npm test` con Node.js 20 o posterior para probar la lógica.
+Abre <http://localhost:8041/> desde la raíz de la aplicación. El navegador carga módulos ES nativos.
 
 ## Mandos
 
@@ -34,9 +32,9 @@ El joystick tiene zona neutral y solo actúa cuando cambia de dirección. Admite
 
 ```text
 index.html
+README.md
 assets/
 ├── css/          Bootstrap 5 local y estilos propios
-├── evidencias/   Capturas y resultados de las pruebas
 ├── favicon/      Icono original del control
 ├── fonts/        Manrope y Space Grotesk
 ├── images/       Ilustración de la excavadora
@@ -49,7 +47,6 @@ assets/
 │   ├── simulator.js     Animación y funciones virtuales
 │   └── lucide.min.js    Iconos de interfaz
 └── licenses/     Licencias de las dependencias incluidas
-tests/            Pruebas de lógica
 ```
 
 El flujo local sigue **mando → controlador → simulador → estado de la interfaz**. El flujo de consulta sigue **navegador → FastAPI por HTTPS** y **FastAPI → navegador por WSS**. El diagnóstico `/health` de FastAPI comprueba RDS con una consulta acotada.
