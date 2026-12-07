@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0b19">
+  <meta name="description" content="Control IoT con joystick, mandos táctiles y demostraciones para la excavadora.">
+  <title>Control IoT · Práctica 4.1</title>
+  <link rel="icon" href="./assets/favicon/control.png" type="image/png">
+  <link rel="stylesheet" href="./assets/css/bootstrap.min.css">
+  <link rel="stylesheet" href="./assets/css/styles.css">
+  <script src="./assets/js/lucide.min.js" defer></script>
+  <script src="./assets/js/app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#mandos">Ir a los mandos</a>
+  <header class="site-bar">
+    <div class="shell bar-content">
+      <a class="brand" href="#inicio"><span class="brand-icon"><i data-lucide="gamepad-2"></i></span> Control<span>IoT</span></a>
+      <nav aria-label="Navegación principal"><a href="#mandos">Mandos</a><a href="#demos">DEMO</a><a href="#actividad">Actividad</a></nav>
+      <button class="utility" id="open-settings" aria-haspopup="dialog" type="button"><i data-lucide="settings-2"></i><span>Conexión</span></button>
+    </div>
+  </header>
+  <main class="shell" id="inicio">
+    <section class="hero" aria-labelledby="main-title">
+      <div class="hero-copy">
+        <p class="eyebrow">Práctica 4.1</p>
+        <h1 id="main-title">Control <span>de excavadora</span></h1>
+        <p>Opera las orugas, la torreta y la pala con el joystick y los mandos táctiles.</p>
+        <a class="button primary" href="#mandos"><i data-lucide="gamepad-2"></i> Ir a los mandos</a>
+      </div>
+    </section>
+    <div class="status-strip" aria-label="Estado de los servicios">
+      <div><span class="status-icon violet"><i data-lucide="radio"></i></span><span>WebSocket WSS<strong id="ws-state">Desconectado</strong></span></div>
+      <div><span class="status-icon pink"><i data-lucide="cloud"></i></span><span>API AWS · 21 servicios<strong id="api-state">Sin verificar</strong></span></div>
+      <div><span class="status-icon teal"><i data-lucide="database"></i></span><span>Amazon RDS<strong id="db-state">Sin verificar</strong></span></div>
+    </div>
+
+    <section id="mandos" aria-labelledby="control-title">
+      <div class="section-title">
+        <div><h2 id="control-title">Control manual</h2><p id="vehicle">Excavadora de práctica</p></div>
+        <span id="mode" class="mode"><span></span> <span>Simulación local</span></span>
+      </div>
+      <div class="control-grid">
+        <article class="panel joystick-panel" aria-labelledby="joystick-title">
+          <div class="panel-head"><h3 id="joystick-title">Joystick</h3><span id="stick-state" class="short-state">Neutral</span></div>
+          <div class="stick-space">
+            <div id="joystick" class="joystick" role="group" tabindex="0" aria-labelledby="joystick-title" aria-describedby="joystick-help">
+              <span class="stick-cross" aria-hidden="true"></span>
+              <i class="arrow up" data-lucide="chevron-up"></i><i class="arrow right" data-lucide="chevron-right"></i>
+              <i class="arrow down" data-lucide="chevron-down"></i><i class="arrow left" data-lucide="chevron-left"></i>
+              <span id="knob" class="knob" aria-hidden="true"></span>
+            </div>
+          </div>
+          <p id="joystick-help" class="muted">Arrastra o usa las flechas. Al soltar, el vehículo se detiene.</p>
+          <button id="stop" class="button stop" type="button"><i data-lucide="octagon"></i> DETENER</button>
+        </article>
+        <article class="panel actions-panel" aria-labelledby="buttons-title">
+          <div class="panel-head"><h3 id="buttons-title">Botones de movimiento</h3></div>
+          <div id="motion-buttons" class="button-grid"></div>
+          <div class="panel-head minor"><h3>Giros programados</h3></div>
+          <div id="turn-buttons" class="button-grid"></div>
+          <div id="extra-wrap" hidden>
+            <div class="panel-head minor"><h3>Torreta y pala</h3></div>
+            <div id="extra-buttons" class="button-grid"></div>
+          </div>
+        </article>
+        <article class="panel machine-panel" aria-labelledby="machine-title">
+          <div class="panel-head"><h3 id="machine-title">Excavadora virtual</h3><button class="icon-only" id="reset-sim" type="button" aria-label="Reiniciar simulador" title="Reiniciar simulador"><i data-lucide="rotate-ccw"></i></button></div>
+          <div class="sim-board"><canvas id="simulator" width="520" height="222" aria-label="Vista superior de la excavadora virtual"></canvas></div>
+          <div class="panel-head minor"><h3>Funciones del mando</h3></div>
+          <div id="accessory-buttons" class="button-grid"></div>
+        </article>
+      </div>
+    </section>
+
+    <div class="lower-grid">
+      <section class="panel" id="demos" aria-labelledby="demo-title">
+        <div class="panel-head"><h2 id="demo-title">Secuencias DEMO</h2><i data-lucide="list-music"></i></div>
+        <p class="muted" id="demo-context">Secuencias de práctica para la excavadora virtual.</p>
+        <label class="visually-hidden" for="demo-list">Elegir una demostración</label>
+        <select id="demo-list" class="form-select"></select>
+        <div class="row-buttons">
+          <button class="button start" id="start-demo" type="button"><i data-lucide="play"></i> Ejecutar DEMO</button>
+          <button class="button soft" id="cancel-demo" type="button" disabled><i data-lucide="x"></i> Cancelar</button>
+        </div>
+        <p id="demo-status" class="muted" role="status">Sin DEMO en ejecución</p>
+      </section>
+      <section class="panel" id="actividad" aria-labelledby="activity-title">
+        <div class="panel-head"><h2 id="activity-title">Actividad del control</h2><i data-lucide="activity"></i></div>
+        <dl class="readouts">
+          <div><dt>Último comando solicitado</dt><dd id="requested">—</dd></div>
+          <div><dt>Respuesta HTTP</dt><dd id="http-result">—</dd></div>
+          <div><dt>Último evento WSS</dt><dd id="ws-result">—</dd></div>
+        </dl>
+        <p class="feedback" id="feedback" role="status">Elige un movimiento para probar el control.</p>
+      </section>
+    </div>
+    <footer>Desarrollado por Diana Laura González Rivera · 2026</footer>
+  </main>
+
+  <dialog id="settings-dialog">
+    <form id="settings-form">
+      <div class="panel-head"><h2>Conexión con AWS</h2><button id="close-settings" type="button" class="icon-only" aria-label="Cerrar configuración"><i data-lucide="x"></i></button></div>
+      <label for="api-url">URL HTTPS de la API</label>
+      <input id="api-url" class="form-control" type="url" placeholder="https://tu-api" required>
+      <label for="ws-url">URL WSS del vehículo</label>
+      <input id="ws-url" class="form-control" type="text" placeholder="wss://tu-api/ruta-verificada">
+      <label for="vehicle-select">Vehículo del catálogo</label>
+      <select id="vehicle-select" class="form-select" disabled><option value="">Primero consulta el catálogo</option></select>
+      <label for="token">Token de sesión temporal (opcional)</label>
+      <input id="token" class="form-control" type="password" autocomplete="off">
+      <p class="muted" id="remote-feedback" role="status">Usa los datos del servicio AWS de la práctica.</p>
+      <div class="row-buttons">
+        <button class="button primary" type="submit">Consultar API</button>
+        <button class="button soft" type="button" id="connect-ws" disabled>Conectar WSS</button>
+        <button class="button soft" type="button" id="return-local">Volver a simulación</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
