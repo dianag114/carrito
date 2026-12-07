@@ -1,7 +1,9 @@
 # Práctica 4.1 · Control de excavadora IoT
 
 [Aplicación en GitHub Pages](https://dianag114.github.io/carrito/control-4.1/) ·
-[Código fuente](https://github.com/dianag114/carrito/tree/main/control-4.1)
+[Código fuente](https://github.com/dianag114/carrito/tree/main/control-4.1) ·
+[Evidencias en PDF](assets/evidencias/practica-4-1.pdf) ·
+[Documento editable](assets/evidencias/practica-4-1.docx)
 
 Panel responsivo con joystick, botones, secuencias DEMO y una excavadora virtual. El proyecto conserva `index.html` y `assets/` en la raíz de la aplicación. GitHub Pages lo sirve desde la carpeta `control-4.1/` del repositorio.
 
@@ -34,6 +36,7 @@ El joystick tiene zona neutral y solo actúa cuando cambia de dirección. Admite
 index.html
 assets/
 ├── css/          Bootstrap 5 local y estilos propios
+├── evidencias/   Capturas y resultados de las pruebas
 ├── favicon/      Icono original del control
 ├── fonts/        Manrope y Space Grotesk
 ├── images/       Ilustración de la excavadora
