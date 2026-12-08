@@ -4,6 +4,12 @@ import { createController } from './controller.js';
 import { createSimulator, createMusic, motionDuration } from './simulator.js';
 import { createApiClient, healthLabels, secureUrl, watchSocket } from './connection.js';
 
+import {API_BASE, endpoints} from '../../../assets/js/config.js';
+import {api as centralApi} from '../../../assets/js/api-client.js';
+import {controlChannel} from '../../../assets/js/ws-client.js';
+
+let control;
+let session;
 const element = (id) => document.getElementById(id);
 const show = (id, text) => { element(id).textContent = text; };
 const dialog = element('settings-dialog');
@@ -161,6 +167,7 @@ function resetConnection() {
   clearTimeout(healthTimer);
   catalogRequest?.abort();
   closeSocket?.();
+  control?.close(); control = null;
   closeSocket = null;
   show('ws-state', 'Desconectado');
   show('ws-result', '—');
@@ -179,7 +186,7 @@ function setMode(isRemote) {
   show('http-result', '—');
   show('demo-status', isRemote ? 'Ejecución pendiente de validar con AWS.' : 'Sin DEMO en ejecución');
   show('demo-context', isRemote ? 'Catálogo DEMO del vehículo seleccionado.' : 'Secuencias de práctica para la excavadora virtual.');
-  feedback(isRemote ? 'Las operaciones de movimiento y DEMO requieren un contrato REST verificado.' : initialFeedback);
+  feedback(isRemote ? 'Consulta AWS activa. Las órdenes físicas requieren validación del dispositivo; el simulador local permanece separado.' : initialFeedback);
   renderControls();
 }
 
@@ -290,6 +297,18 @@ element('connect-ws').addEventListener('click', () => {
       show('ws-result', `${String(command).slice(0, 90)}${stamp}`);
     });
     feedback('Escuchando los eventos del vehículo seleccionado.', false, 'remote-feedback');
+    centralApi.me().then(user=>{
+      if(!readOnly || element('vehicle-select').value!==id || !user.unidades_control?.includes(Number(id)))return;
+      session=user;
+      control?.close();
+      const channel=controlChannel(id, status=>{
+        if(control!==channel)return;
+        if(status==='Conectado')channel.catalog().then(result=>{
+          if(control===channel)feedback('Control WSS: '+result.comandos.length+' comandos autorizados. Movimiento físico aún no habilitado en esta interfaz.',false,'remote-feedback');
+        }).catch(error=>feedback(error.message,true,'remote-feedback'));
+      });
+      control=channel;
+    }).catch(error=>feedback(error.message,true,'remote-feedback'));
   } catch (error) {
     feedback(error.message, true, 'remote-feedback');
   }
@@ -340,3 +359,10 @@ element('extra-wrap').hidden = false;
 loadLocalDemoList();
 renderControls();
 window.lucide?.createIcons();
+element('api-url').value=API_BASE;
+element('ws-url').value=endpoints.monitor(1);
+element('token').disabled=true;
+if(location.origin===API_BASE){
+ centralApi.me().then(()=>element('settings-form').requestSubmit()).catch(()=>feedback('Inicia sesión en el panel para consultar AWS.',true,'remote-feedback'));
+}
+window.addEventListener('pagehide',resetConnection);
