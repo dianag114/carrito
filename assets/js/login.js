@@ -2,11 +2,16 @@ import {api} from './api-client.js';
 import {API_BASE} from './config.js';
 const form=document.querySelector('#login'),message=document.querySelector('#message'),button=form.querySelector('button');
 const sameOrigin=location.origin===API_BASE;
-if(!sameOrigin){message.textContent='El acceso operativo requiere el dominio seguro del servidor. La publicación estática conserva el enlace de acceso.';button.disabled=true;document.querySelector('#secure-access').hidden=false;}
+if(!sameOrigin){
+ for(const input of form.querySelectorAll('input')){input.disabled=true;input.hidden=true;}
+ for(const label of form.querySelectorAll('label'))label.hidden=true;
+ button.textContent='Ingresar';message.textContent='El acceso de administrador y usuario se realiza en el servidor de la plataforma.';
+}
 form.addEventListener('submit',async e=>{
- e.preventDefault();if(!sameOrigin)return;
+ e.preventDefault();
+ if(!sameOrigin){location.assign(API_BASE+'/plataforma/');return;}
  button.disabled=true;message.textContent='Verificando sesión…';
- try{const user=await api.login(form.email.value,form.password.value);form.password.value='';if(!['ADMINISTRADOR','USUARIO','INVITADO'].includes(user.rol))throw new Error('Rol no reconocido');location.assign('./dashboard.html');}
+ try{const user=await api.login(form.email.value,form.password.value);form.password.value='';if(!['ADMINISTRADOR','USUARIO'].includes(user.rol))throw new Error('Rol no reconocido');location.assign('./dashboard.html');}
  catch(err){message.textContent=err.message;}finally{button.disabled=false;}
 });
 document.querySelector('#guest').addEventListener('click',()=>location.assign('./dashboard.html?guest=1'));
