@@ -15,3 +15,5 @@ form.addEventListener('submit',async e=>{
  catch(err){message.textContent=err.message;}finally{button.disabled=false;}
 });
 document.querySelector('#guest').addEventListener('click',()=>location.assign('./dashboard.html?guest=1'));
+
+(async()=>{const host=document.querySelector('#entry-catalog');try{const data=sameOrigin?await api.catalog():await fetch('./public-catalog',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Catálogo no disponible');return r.json();});for(const m of data.modelos){const item=document.createElement('article'),h=document.createElement('h3'),p=document.createElement('p');h.textContent=m.nombre;p.textContent=m.descripcion||'';item.append(h,p);host.append(item);}}catch(e){host.textContent='Catálogo temporalmente no disponible';}})();
