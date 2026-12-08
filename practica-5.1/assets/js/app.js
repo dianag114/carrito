@@ -64,6 +64,7 @@ function stopForRemoteFailure(reason) {
 
 function showTemporalEvent(event) {
   if (!event) return;
+  if (event.type === 'neutral' && bridge) bridge.stop(false);
   if (event.type === 'stop') {
     simulator.stop();
     if (preparation !== null) {

@@ -321,7 +321,8 @@ async function startRecording() {
 }
 
 function propose(raw, entries) {
-  const result = controller.propose(raw, entries);
+  const available = bridge ? entries.filter(item => bridge.canPropose(item.code)) : entries;
+  const result = controller.propose(raw, available);
   showProposal(result);
   ui.log(result.valido ? 'Propuesta: ' + result.codigo : 'La instrucción fue rechazada.', 'IA');
   return result;

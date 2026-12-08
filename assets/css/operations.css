@@ -14,8 +14,14 @@
 #user-demos article{padding:12px 0;border-bottom:1px solid var(--line)}
 #user-demos h3{margin:0 0 4px}
 #user-demos summary,.workspace details summary{cursor:pointer}
-.twin{position:relative;top:auto;z-index:auto}
-.scene{height:clamp(210px,33vh,365px)}
+
+.workspace{--scene-height:clamp(210px,29vh,340px)}
+@media(min-width:851px) and (min-height:720px){
+  #monitor{position:sticky;top:calc(var(--scene-height) + 126px);max-height:calc(100dvh - var(--scene-height) - 140px);overflow:auto}
+  .twin{background:#18192b}
+}
+@media(max-width:850px){.twin{position:relative;top:auto;z-index:auto}}
+.scene{height:var(--scene-height)}
 .scene canvas{touch-action:none}
 @media(max-width:850px){.workgrid{grid-template-columns:minmax(0,1fr)}.operation-actions{justify-content:flex-start}}
 @media(max-width:480px){.workspace{padding:10px}.scene{height:205px}}

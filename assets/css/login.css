@@ -6,7 +6,7 @@
   gap: clamp(24px, 4vw, 56px);
   align-items: start;
 }
-.intro .brand { display: block; margin-bottom: 40px; }
+.intro .brand { display: block; margin-bottom: 40px; color: var(--cyan); letter-spacing: .13em; font-weight: 850; }
 .intro h1 { font-size: clamp(2.7rem, 5.6vw, 4.7rem); font-weight: 700; margin: 0 0 34px; }
 .intro p { margin: 0 0 16px; }
 .intro img { display: block; width: min(94%, 560px); margin: 0 auto; border-radius: 4px; }

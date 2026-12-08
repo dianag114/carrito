@@ -43,7 +43,7 @@ export async function mountPractice(method, element, bridge) {
 
   // The original markup stays in its own shadow tree. FastAPI and the
   // digital twin are shared through the bridge.
-  const root = element.attachShadow({ mode: 'open' });
+  const root = element.shadowRoot ?? element.attachShadow({ mode: 'open' });
   const bootstrap = document.createElement('link');
   bootstrap.rel = 'stylesheet';
   bootstrap.href = new URL('assets/css/bootstrap.min.css', base).href;
@@ -58,6 +58,7 @@ export async function mountPractice(method, element, bridge) {
     page.querySelector('#machine-title').textContent = 'Funciones del mando';
     page.querySelector('#machine-title + button').hidden = true;
     page.querySelector('#machine-title').closest('.panel').querySelector('.minor').hidden = true;
+    style.textContent += '\n.joystick-panel { align-self:start; }';
     page.querySelector('#demo-context').textContent = 'Secuencias locales. Los giros programados, la torreta, la música y las luces son de simulación.';
   }
   if (method === 'sensor') {
@@ -72,7 +73,7 @@ export async function mountPractice(method, element, bridge) {
     details.append(link);
     page.querySelector('#connection-title + p').textContent = 'La unidad y la conexión se gestionan desde el tablero.';
   }
-  root.append(bootstrap, style, page);
+  root.replaceChildren(bootstrap, style, page);
   root.addEventListener('click', event => {
     const link = event.target.closest('a[href^="#"]');
     if (!link) return;

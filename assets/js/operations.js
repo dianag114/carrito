@@ -25,9 +25,10 @@ let channel, commands = new Map(), activeOrder, stopOrder;
 let armed = false;
 let deviceReady = false;
 let serverAllowsReal = false;
-let lastSend = 0;
+let lastSend = -Infinity;
 let releaseLock;
 let heldMotion;
+let physicalDeadline;
 let transition = false;
 
 const telemetry = {
@@ -179,6 +180,7 @@ function monitor(generation) {
 
 function closeControl() {
   connectionEpoch += 1;
+  clearTimeout(physicalDeadline);
   disarm();
   channel?.close();
   channel = undefined;
@@ -216,7 +218,9 @@ async function connectControl() {
 
 async function sendPhysical(code, socket, commandId, csrf) {
   const current = connectionEpoch;
-  const report = text => { if (current === connectionEpoch && socket === channel) update({ result: text }); };
+  const report = text => {
+    if (current === connectionEpoch && socket === channel && (code === 9 || !stopOrder)) update({ result: text });
+  };
   report('Solicitud WSS · ' + labels[code]);
   try {
     let result = await socket.order(commandId, csrf);
@@ -240,6 +244,7 @@ async function sendPhysical(code, socket, commandId, csrf) {
 }
 
 function issueStop() {
+  clearTimeout(physicalDeadline);
   if (stopOrder) return stopOrder;
   if (!armed || !channel?.isReady() || !commands.has(9)) return Promise.resolve(false);
   update({ requested: labels[9] });
@@ -318,6 +323,10 @@ function dispatch(origin, key, options) {
   lastSend = performance.now();
   update({ requested: labels[code] });
   const connection = connectionEpoch;
+  clearTimeout(physicalDeadline);
+  physicalDeadline = setTimeout(() => {
+    if (connection === connectionEpoch && armed) void issueStop();
+  }, 750);
   activeOrder = sendPhysical(code, channel, commands.get(code), user.csrf).then(confirmed => {
     if (!confirmed && connection === connectionEpoch && armed) void emergencyStop();
   }).finally(() => { activeOrder = undefined; });
@@ -329,7 +338,11 @@ function createBridge(name) {
     active: () => method === name && !transition,
     demo: () => demoAllowed(9),
     dispatch: (key, options) => dispatch(name, key, options),
-    stop: () => { if (method === name && !transition) void requestStop(); },
+    canPropose(key) {
+      const code = commandKeys[name][key];
+      return mode === 'demo' ? demoAllowed(code) : code <= 9 && commands.has(code);
+    },
+    stop: log => { if (method === name && !transition) void requestStop(log); },
     resetView: () => twin?.resetView(),
     status: () => ({ ...telemetry }),
     settings: () => $('context').scrollIntoView({ block: 'start' }),
@@ -430,6 +443,11 @@ async function init() {
     $('identity').textContent = 'INVITADO · exhibición virtual';
     $('catalog-area').hidden = false;
     guestEnd = Date.now() + 120000;
+    try {
+      const saved = Number(sessionStorage.getItem('vehiculo-iot:guest-end'));
+      if (saved > 0) guestEnd = Math.min(guestEnd, saved);
+      else sessionStorage.setItem('vehiculo-iot:guest-end', String(guestEnd));
+    } catch { /* La prueba todavía caduca durante esta vista. */ }
     const catalog = await api.catalog().catch(() => null);
     const exhibition = catalog?.exhibicion?.length ? catalog.exhibicion : [{ id_vehiculo: 'local', nombre: 'Excavadora virtual 970 TOP' }];
     $('catalog').replaceChildren(...(catalog?.modelos ?? []).map(model => {
@@ -515,7 +533,9 @@ $('arm').onclick = () => {
 };
 $('stop').onclick = () => {
   void requestStop();
+  transition = true;
   mounted.get(method)?.deactivate();
+  transition = false;
   disarm();
 };
 $('reset-pose').onclick = () => twin?.resetView();
