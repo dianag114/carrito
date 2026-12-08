@@ -33,3 +33,5 @@ done
 ```
 
 Para revisar la interfaz estática en local, ejecuta `python -m http.server 3000` desde la raíz y abre `http://localhost:3000/`. El catálogo y la sesión requieren las rutas de FastAPI o las reescrituras HTTP del despliegue. La cámara y los sensores requieren HTTPS o localhost y permiso del navegador.
+
+Para repetir la auditoría de sesión, permisos y ciclo de vida de los paneles, instala `playwright-core` en un directorio de pruebas y ejecuta `node tests/auditoria-browser.cjs` con ese paquete en `NODE_PATH`. Usa `CHROMIUM_PATH` si Chromium está en otra ubicación. La prueba intercepta todas las solicitudes y los canales WSS de la plataforma. Usa cookies, datos y respuestas de prueba.

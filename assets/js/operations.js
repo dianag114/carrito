@@ -17,6 +17,9 @@ let method = 'manual';
 let mode = 'demo';
 let epoch = 0;
 let connectionEpoch = 0;
+let changeEpoch = 0;
+let accessCheck;
+let checkingAccess = false;
 let refreshing;
 let refreshQueued = false;
 let historicId = null;
@@ -30,7 +33,10 @@ let releaseLock;
 let heldMotion;
 let physicalDeadline;
 let physicalNeedsStop = false;
+let physicalSequence = 0;
 let transition = false;
+let switchingMethod = false;
+let lockedSession = false;
 
 const telemetry = {
   method, mode, requested: '—', result: '—', confirmed: '—',
@@ -48,7 +54,13 @@ function update(values) {
 }
 
 const notice = message => { $('notice').textContent = message; };
-const resources = mountResources({ selected: () => selected, user: () => user, refresh: loadUnits });
+const resources = mountResources({
+  selected: () => selected, user: () => user, refresh: loadUnits,
+  onDenied(error, unit) {
+    if (error.status === 401) expireSession();
+    if (error.status === 403 && !lockedSession && unit === selected) void verifyAccess(true);
+  },
+});
 
 function rows(target, items, fields) {
   $(target).replaceChildren(...items.map(item => {
@@ -62,7 +74,7 @@ function rows(target, items, fields) {
 }
 
 function eligible() {
-  return sameOrigin && serverAllowsReal && selected && user?.rol === 'USUARIO' &&
+  return !lockedSession && sameOrigin && serverAllowsReal && selected && user?.rol === 'USUARIO' &&
     user.control_habilitado === true && user.unidades_control?.some(id => Number(id) === Number(selected.id_vehiculo));
 }
 
@@ -71,13 +83,16 @@ function ready() {
 }
 
 function refreshControls() {
+  $('unit').disabled = transition || !units.length;
+  $('mode').disabled = transition || !units.length || guest;
+  $('logout').disabled = transition;
   $('mode').querySelector('[value=real]').disabled = !eligible();
   $('arm').hidden = mode !== 'real' || !eligible();
-  $('arm').disabled = transition || (!armed && !ready()) || Boolean(stopOrder);
+  $('arm').disabled = transition || checkingAccess || (!armed && !ready()) || Boolean(stopOrder);
   $('arm').textContent = armed ? 'Deshabilitar órdenes reales' : 'Habilitar órdenes reales';
   $('mode-label').textContent = mode === 'demo' ? 'DEMO local' : armed ? 'REAL · habilitado' : 'REAL · desarmado';
   $('local-log-area').hidden = mode !== 'demo' || !localLog.length;
-  $('stop').disabled = !selected;
+  $('stop').disabled = !selected || (guest && Date.now() >= guestEnd);
 }
 
 function disarm() {
@@ -103,8 +118,95 @@ async function health() {
   }
 }
 
+function closeMonitoring() {
+  clearTimeout(reconnectTimer);
+  clearInterval(monitorTimer);
+  closeMonitor?.();
+  closeMonitor = undefined;
+}
+
+function deactivateMethod() {
+  switchingMethod = true;
+  try { mounted.get(method)?.deactivate(); }
+  finally { switchingMethod = false; }
+}
+
+function expireSession() {
+  if (lockedSession) return;
+  lockedSession = true;
+  changeEpoch += 1;
+  epoch += 1;
+  void emergencyStop();
+  deactivateMethod();
+  closeMonitoring();
+  closeControl();
+  user = selected = undefined;
+  putUnits([]);
+  resources.clear();
+  $('admin').hidden = $('demos-area').hidden = $('logout').hidden = true;
+  rows('inventory', [], []);
+  rows('history', [], []);
+  rows('local-log', [], []);
+  update({ unit: '—', requested: '—', result: '—', confirmed: '—', wss: '—' });
+  location.replace('./index.html?sesion=expirada');
+}
+
+async function verifyAccess(checkUnits = false) {
+  if (lockedSession || guest || !user) return false;
+  if (accessCheck) {
+    const allowed = await accessCheck;
+    return allowed && (!checkUnits || (await verifyUnits()));
+  }
+  checkingAccess = true;
+  refreshControls();
+  accessCheck = (async () => {
+    try {
+      const profile = await api.me();
+      if (lockedSession) return false;
+      if (profile.rol !== user.rol) {
+        expireSession();
+        return false;
+      }
+      if (selected && armed && (profile.control_habilitado !== true ||
+          !profile.unidades_control?.some(id => Number(id) === Number(selected.id_vehiculo)))) {
+        void emergencyStop();
+      }
+      user = profile;
+      return true;
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) expireSession();
+      else if (armed) void emergencyStop();
+      return false;
+    }
+  })().finally(() => {
+    accessCheck = undefined;
+    checkingAccess = false;
+    refreshControls();
+  });
+  const allowed = await accessCheck;
+  return allowed && (!checkUnits || (await verifyUnits()));
+}
+
+async function verifyUnits() {
+  if (lockedSession || !user) return false;
+  try {
+    const authorized = await api.vehicles();
+    if (lockedSession) return false;
+    const previousId = selected?.id_vehiculo;
+    const allowed = authorized.some(unit => String(unit.id_vehiculo) === String(previousId));
+    if (allowed) return true;
+    putUnits(authorized);
+    if (user.rol === 'ADMINISTRADOR') rows('inventory', authorized, ['id_vehiculo', 'nombre', 'modelo', 'microcontrolador']);
+    await selectUnit(authorized[0]);
+    return false;
+  } catch (error) {
+    if (error.status === 401) expireSession();
+    return false;
+  }
+}
+
 async function refreshMonitor(generation = epoch) {
-  if (generation !== epoch || guest || !selected) return;
+  if (generation !== epoch || lockedSession || guest || !selected) return;
   if (refreshing === generation) {
     refreshQueued = true;
     return;
@@ -127,7 +229,8 @@ async function refreshMonitor(generation = epoch) {
     if (latest) {
       update({ confirmed: latest.comando ?? labels[latest.codigo] });
       const id = Number(latest.id_historial);
-      if (historicId !== null && id > historicId && mode === 'real' && Number(latest.codigo) <= 9) {
+      if (historicId !== null && id > historicId && mode === 'real' && deviceReady && eligible() &&
+          Number.isInteger(Number(latest.codigo)) && Number(latest.codigo) >= 1 && Number(latest.codigo) <= 9) {
         $('reported').textContent = (latest.comando ?? labels[latest.codigo]) + ' · ESP8266_ACK';
         twin?.move(Number(latest.codigo), Number(latest.codigo) === 9 ? 0 : 200);
       }
@@ -142,11 +245,23 @@ async function refreshMonitor(generation = epoch) {
     if (armed) emergencyStop();
     $('connected').textContent = 'Sin verificar';
     $('empty').textContent = error.message;
-    if ([401, 403].includes(error.status)) {
+    if (error.status === 401) {
+      expireSession();
+      return;
+    }
+    if (error.status === 403) {
+      mode = $('mode').value = 'demo';
+      serverAllowsReal = false;
+      twin?.resetPose();
+      $('reported').textContent = '—';
+      $('updated').textContent = 'Sin acceso';
       rows('history', [], []);
-      update({ confirmed: '—' });
-      closeMonitor?.();
-      clearInterval(monitorTimer);
+      update({ mode, confirmed: '—', requested: '—', result: 'Acceso revocado', wss: 'Sin acceso' });
+      closeMonitoring();
+      closeControl();
+      resources.clear();
+      refreshQueued = false;
+      void verifyAccess(true);
     }
     refreshControls();
   } finally {
@@ -162,6 +277,7 @@ function monitor(generation) {
   if (generation !== epoch || !selected || guest || !sameOrigin) return;
   let delay = 1000;
   const connect = () => {
+    if (generation !== epoch || lockedSession || !selected) return;
     closeMonitor = monitorChannel(selected.id_vehiculo, event => {
       if (generation !== epoch) return;
       if (event.tipo === 'conexion' || event.tipo === 'historial_actualizado') void refreshMonitor(generation);
@@ -200,7 +316,8 @@ async function connectControl() {
       if (channel !== socket) return;
       update({ result: status });
       if (status !== 'Conectado') {
-        disarm();
+        if (socket.isReady()) void emergencyStop();
+        else disarm();
         return;
       }
       socket.catalog().then(result => {
@@ -214,15 +331,18 @@ async function connectControl() {
     });
     channel = socket;
   } catch (error) {
+    if (current !== connectionEpoch) return;
+    if (error.status === 401) expireSession();
+    else if (error.status === 403) void verifyAccess(true);
     update({ result: error.message });
   }
 }
 
 async function sendPhysical(code, socket, commandId, csrf) {
   const current = connectionEpoch;
-  const report = text => {
-    if (current === connectionEpoch && socket === channel && (code === 9 || !stopOrder)) update({ result: text });
-  };
+  const sequence = physicalSequence;
+  const stillCurrent = () => current === connectionEpoch && socket === channel && sequence === physicalSequence;
+  const report = text => { if (stillCurrent()) update({ result: text }); };
   report('Solicitud WSS · ' + labels[code]);
   try {
     let result = await socket.order(commandId, csrf);
@@ -230,12 +350,12 @@ async function sendPhysical(code, socket, commandId, csrf) {
     report(result.estado ?? 'Respuesta WSS recibida');
     for (let attempt = 0; id && ['ACEPTADO', 'ENVIADO'].includes(result.estado) && attempt < 15; attempt++) {
       await pause(220);
-      if (current !== connectionEpoch || (code !== 9 && stopOrder)) return false;
+      if (!stillCurrent()) return false;
       result = await socket.status(id);
       report(result.estado);
     }
     if (result.estado === 'CONFIRMADO' && result.confirmado === true) {
-      if (current === connectionEpoch) void refreshMonitor();
+      if (stillCurrent()) void refreshMonitor();
       return true;
     }
     report('Sin confirmación del dispositivo · ' + (result.estado ?? 'sin estado'));
@@ -252,8 +372,12 @@ function issueStop(force = false) {
   update({ requested: labels[9] });
   const connection = connectionEpoch;
   physicalNeedsStop = false;
+  physicalSequence += 1;
   stopOrder = sendPhysical(9, channel, commands.get(9), user.csrf).then(confirmed => {
-    if (!confirmed && connection === connectionEpoch) physicalNeedsStop = true;
+    if (!confirmed && connection === connectionEpoch) {
+      physicalNeedsStop = true;
+      disarm();
+    }
     return confirmed;
   }).finally(() => {
     stopOrder = undefined;
@@ -302,11 +426,15 @@ function emergencyStop() {
 }
 
 function dispatch(origin, key, options) {
-  if (origin !== method || transition || document.hidden) return false;
+  if (origin !== method || transition || switchingMethod || lockedSession || document.hidden) return false;
   const code = commandKeys[origin][key];
   if (!code) return false;
   if (code === 9) {
     if (mode === 'demo' && !demoAllowed(code)) return false;
+    if (mode === 'real' && !stopOrder && (!armed || !channel?.isReady() || !commands.has(9))) {
+      update({ result: 'DETENER sin envío. El control no está habilitado.' });
+      return false;
+    }
     void requestStop();
     return true;
   }
@@ -323,7 +451,11 @@ function dispatch(origin, key, options) {
     update({ result: 'Movimiento disponible en DEMO.' });
     return false;
   }
-  if (!armed || !ready() || !commands.has(code) || activeOrder || stopOrder || performance.now() - lastSend < 350) {
+  if (physicalNeedsStop || activeOrder || stopOrder) {
+    update({ result: 'Orden en curso. Espera DETENER antes de otro movimiento.' });
+    return false;
+  }
+  if (!armed || !ready() || !commands.has(code) || performance.now() - lastSend < 350) {
     update({ result: 'Orden bloqueada. Verifica la habilitación y el catálogo.' });
     return false;
   }
@@ -331,26 +463,27 @@ function dispatch(origin, key, options) {
   physicalNeedsStop = true;
   update({ requested: labels[code] });
   const connection = connectionEpoch;
+  const sequence = ++physicalSequence;
   clearTimeout(physicalDeadline);
   physicalDeadline = setTimeout(() => {
     if (connection === connectionEpoch && armed) void issueStop();
   }, 750);
   activeOrder = sendPhysical(code, channel, commands.get(code), user.csrf).then(confirmed => {
-    if (!confirmed && connection === connectionEpoch && armed) void emergencyStop();
+    if (!confirmed && sequence === physicalSequence && connection === connectionEpoch && armed) void emergencyStop();
   }).finally(() => { activeOrder = undefined; });
   return true;
 }
 
 function createBridge(name) {
   return {
-    active: () => method === name && !transition,
+    active: () => method === name && !transition && !switchingMethod && !lockedSession,
     demo: () => demoAllowed(9),
     dispatch: (key, options) => dispatch(name, key, options),
     canPropose(key) {
       const code = commandKeys[name][key];
       return mode === 'demo' ? demoAllowed(code) : code <= 9 && commands.has(code);
     },
-    stop: log => { if (method === name && !transition) void requestStop(log); },
+    stop: log => { if (method === name && !transition && !switchingMethod && !lockedSession) void requestStop(log); },
     resetView: () => twin?.resetView(),
     status: () => ({ ...telemetry }),
     settings: () => $('context').scrollIntoView({ block: 'start' }),
@@ -359,10 +492,8 @@ function createBridge(name) {
 
 async function showMethod(next) {
   if (method !== next) {
-    transition = true;
     void emergencyStop();
-    mounted.get(method)?.deactivate();
-    transition = false;
+    deactivateMethod();
   }
   method = next;
   telemetry.method = next;
@@ -394,13 +525,14 @@ async function showMethod(next) {
 async function selectUnit(unit) {
   const previous = ++epoch;
   transition = true;
+  const change = ++changeEpoch;
+  refreshControls();
   await emergencyStop();
-  if (previous !== epoch) return;
-  mounted.get(method)?.deactivate();
+  if (previous !== epoch || change !== changeEpoch) return;
+  deactivateMethod();
   closeControl();
-  closeMonitor?.();
-  clearInterval(monitorTimer);
-  clearTimeout(reconnectTimer);
+  closeMonitoring();
+  resources.clear();
   selected = unit;
   historicId = null;
   localLog = [];
@@ -421,13 +553,17 @@ async function selectUnit(unit) {
   if (unit && !guest) {
     void refreshMonitor();
     monitor(epoch);
-    monitorTimer = setInterval(() => { void refreshMonitor(); void health(); }, 12000);
+    monitorTimer = setInterval(async () => {
+      if (await verifyAccess() && previous === epoch) void refreshMonitor();
+      void health();
+    }, 12000);
     void resources.demos();
   }
 }
 
 async function loadUnits() {
   const data = await api.vehicles();
+  if (lockedSession || !user) return;
   const id = selected?.id_vehiculo;
   putUnits(data);
   if (user.rol === 'ADMINISTRADOR') rows('inventory', data, ['id_vehiculo', 'nombre', 'modelo', 'microcontrolador']);
@@ -440,8 +576,7 @@ let units = [];
 function putUnits(data) {
   units = data;
   $('unit').replaceChildren(...data.map(unit => new Option(unit.nombre, unit.id_vehiculo)));
-  $('unit').disabled = !data.length;
-  $('mode').disabled = !data.length || guest;
+  refreshControls();
 }
 
 async function init() {
@@ -476,7 +611,9 @@ async function init() {
       $('clock').textContent = 'DEMO local · ' + remaining + ' s';
       if (remaining) return;
       stopLocal();
-      mounted.get(method)?.deactivate();
+      deactivateMethod();
+      $('control').inert = true;
+      refreshControls();
       clearInterval(guestTimer);
       notice('La prueba local ha finalizado.');
     }, 1000);
@@ -508,9 +645,12 @@ for (const tab of document.querySelectorAll('[data-method]')) {
 $('unit').onchange = () => { void selectUnit(units.find(unit => String(unit.id_vehiculo) === $('unit').value)); };
 $('mode').onchange = async () => {
   const next = $('mode').value;
+  const change = ++changeEpoch;
   transition = true;
+  refreshControls();
   await emergencyStop();
-  mounted.get(method)?.deactivate();
+  if (change !== changeEpoch) return;
+  deactivateMethod();
   closeControl();
   mode = eligible() && next === 'real' ? 'real' : 'demo';
   $('mode').value = mode;
@@ -520,15 +660,16 @@ $('mode').onchange = async () => {
   refreshControls();
   void connectControl();
 };
-$('arm').onclick = () => {
+$('arm').onclick = async () => {
   if (armed) return void emergencyStop();
-  if (!ready()) return;
+  if (!ready() || checkingAccess || transition) return;
+  const current = connectionEpoch;
+  if (!await verifyAccess() || current !== connectionEpoch || !ready() || transition) return;
   if (!navigator.locks) {
     notice('El navegador no permite reservar el control de esta unidad.');
     return;
   }
   const id = selected.id_vehiculo;
-  const current = connectionEpoch;
   void navigator.locks.request('vehiculo-iot-control-' + id, { ifAvailable: true }, lock => {
     if (!lock) return notice('Otra pestaña tiene el control de esta unidad.');
     if (current !== connectionEpoch || !ready() || armed || transition) return;
@@ -541,33 +682,44 @@ $('arm').onclick = () => {
 };
 $('stop').onclick = () => {
   void requestStop();
-  transition = true;
-  mounted.get(method)?.deactivate();
-  transition = false;
+  deactivateMethod();
   disarm();
 };
 $('reset-pose').onclick = () => twin?.resetView();
 $('logout').onclick = async () => {
+  if (transition) return;
+  const change = ++changeEpoch;
   transition = true;
+  refreshControls();
   await emergencyStop();
-  mounted.get(method)?.deactivate();
+  if (change !== changeEpoch) return;
+  deactivateMethod();
   closeControl();
   try {
     await api.logout();
-    location.assign('./index.html');
+    lockedSession = true;
+    epoch += 1;
+    closeMonitoring();
+    resources.clear();
+    location.replace('./index.html');
   } catch (error) {
+    if (error.status === 401) return expireSession();
     transition = false;
+    mode = $('mode').value = 'demo';
+    update({ mode });
+    refreshControls();
     notice(error.message);
   }
 };
 
 function suspend() {
   void emergencyStop();
-  transition = true;
-  mounted.get(method)?.deactivate();
-  transition = false;
+  deactivateMethod();
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) suspend();
+  else void verifyAccess().then(allowed => { if (allowed) void refreshMonitor(); });
+});
 window.addEventListener('blur', () => {
   if (armed || heldMotion) suspend();
 });
@@ -575,10 +727,8 @@ window.addEventListener('offline', suspend);
 window.addEventListener('pagehide', event => {
   suspend();
   if (event.persisted) return;
-  clearTimeout(reconnectTimer);
-  clearInterval(monitorTimer);
+  closeMonitoring();
   clearInterval(guestTimer);
-  closeMonitor?.();
   twin?.dispose();
 });
 

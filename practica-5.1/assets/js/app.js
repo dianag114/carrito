@@ -81,7 +81,10 @@ function showTemporalEvent(event) {
     const name = gestureNames[event.gesture];
     showSimulation('Gesto confirmado · ' + name);
     ui.setGesture(name);
-    simulator.run(event.gesture);
+    const sent = simulator.run(event.gesture);
+    if (bridge && !sent) {
+      showSimulation('Gesto detectado · Orden bloqueada');
+    }
     ui.log((bridge ? bridge.status().result : 'Simulación local') + ' · ' + name);
   }
 }
@@ -104,6 +107,8 @@ function closeCamera(reason = 'Cámara cerrada') {
   clearPreparation();
   simulator.stop();
   const event = commands.armed ? commands.stop(reason) : null;
+  clearInterval(watchdog);
+  watchdog = null;
   previousSession?.abortController.abort();
   camera.close();
   resetCameraView();

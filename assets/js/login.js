@@ -3,9 +3,14 @@ import { api } from './api-client.js';
 const form = document.getElementById('login');
 const message = document.getElementById('message');
 const submit = document.getElementById('submit');
+if (new URLSearchParams(location.search).get('sesion') === 'expirada') {
+  message.textContent = 'Tu sesión terminó. Inicia sesión de nuevo.';
+  message.hidden = false;
+}
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  if (submit.disabled) return;
   submit.disabled = true;
   message.hidden = true;
   try {

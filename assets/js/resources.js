@@ -16,13 +16,24 @@ function labelInput(label, name, value, type = 'text') {
   const input = document.createElement('input');
   input.name = name;
   input.type = type;
-  input.required = true;
+  input.required = name !== 'descripcion';
+  if (name === 'nombre') input.maxLength = 80;
+  if (name === 'descripcion') input.maxLength = 255;
   input.value = value ?? '';
   wrapper.append(label, input);
   return wrapper;
 }
 
-export function mountResources({ selected, user, refresh }) {
+function knownActive(record) {
+  if ([true, 1, '1'].includes(record.activo)) return true;
+  if ([false, 0, '0'].includes(record.activo)) return false;
+}
+
+function descriptionFields(values) {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() || null]));
+}
+
+export function mountResources({ selected, user, refresh, onDenied }) {
   const demoHost = $('user-demos');
   let loaded = 0;
   const write = (path, method, body) => {
@@ -32,13 +43,17 @@ export function mountResources({ selected, user, refresh }) {
   };
 
   async function action(target, operation, done) {
+    const unit = selected();
+    const generation = loaded;
     target.textContent = 'Guardando…';
     try {
       await operation();
+      if (generation !== loaded) return;
       target.textContent = 'Cambios guardados.';
       if (done) await done();
     } catch (error) {
-      target.textContent = error.message;
+      if (generation === loaded) target.textContent = error.message;
+      onDenied(error, unit);
     }
   }
 
@@ -95,7 +110,11 @@ export function mountResources({ selected, user, refresh }) {
         labelInput('Duración (ms)', 'duracion_ms', 500, 'number'),
         labelInput('Pausa (ms)', 'pausa_ms', 300, 'number'),
       ];
-      for (const field of fields.slice(1)) field.querySelector('input').min = '0';
+      for (const field of fields.slice(1)) {
+        const input = field.querySelector('input');
+        input.min = input.name === 'orden' ? '1' : '0';
+        input.step = '1';
+      }
       const form = createForm(fields, values => action($('demo-result'), () =>
         write(demoPath + '/movimientos', 'POST', Object.fromEntries(
           Object.entries(values).map(([key, value]) => [key, Number(value)]))),
@@ -104,6 +123,7 @@ export function mountResources({ selected, user, refresh }) {
       host.replaceChildren(list, form);
     } catch (error) {
       if (generation === loaded) host.textContent = error.message;
+      onDenied(error, unit);
     }
   }
 
@@ -113,6 +133,7 @@ export function mountResources({ selected, user, refresh }) {
     if (!unit || !user()) return;
     $('demo-form').hidden = false;
     $('unit-result').textContent = '';
+    $('inventory-editor').hidden = false;
     const form = $('unit-form');
     for (const key of ['nombre', 'modelo', 'descripcion', 'microcontrolador']) form.elements[key].value = unit[key] ?? '';
     demoHost.textContent = 'Consultando demostraciones…';
@@ -133,7 +154,11 @@ export function mountResources({ selected, user, refresh }) {
         details.append(summary, createForm([
           labelInput('Nombre', 'nombre', demo.nombre),
           labelInput('Descripción', 'descripcion', demo.descripcion),
-        ], values => action($('demo-result'), () => write(pathFor('demos', demo.id_demo), 'PUT', values), demos)),
+        ], values => action($('demo-result'), () => {
+          const activo = knownActive(demo);
+          if (activo === undefined) throw new Error('La API no informó si esta demostración está activa.');
+          return write(pathFor('demos', demo.id_demo), 'PUT', { ...descriptionFields(values), activo });
+        }, demos)),
         movements, button('Eliminar demostración', () => {
           if (!confirm('¿Eliminar esta demostración?')) return;
           void action($('demo-result'), () => write(pathFor('demos', demo.id_demo), 'DELETE'), demos);
@@ -146,24 +171,44 @@ export function mountResources({ selected, user, refresh }) {
       }
     } catch (error) {
       if (generation === loaded) demoHost.textContent = error.message;
+      onDenied(error, unit);
     }
   }
 
   submitForm($('unit-form'), async values => {
-    if (user()?.rol !== 'ADMINISTRADOR' || !selected()) return;
-    await action($('unit-result'), () => write(pathFor('vehiculos', selected().id_vehiculo), 'PUT', values), refresh);
+    const unit = selected();
+    if (user()?.rol !== 'ADMINISTRADOR' || !unit) return;
+    await action($('unit-result'), async () => {
+      const path = pathFor('vehiculos', unit.id_vehiculo);
+      const status = knownActive(unit);
+      const activo = status ?? knownActive(await request(path));
+      if (activo === undefined) throw new Error('La API no informó si esta unidad está activa.');
+      return write(path, 'PUT', { ...descriptionFields(values), activo });
+    }, refresh);
   });
 
   submitForm($('demo-form'), async values => {
     if (!user() || !selected()) return;
     const form = $('demo-form');
     await action($('demo-result'), () => write('/api/demos', 'POST', {
-      ...values, id_vehiculo: Number(selected().id_vehiculo),
+      ...descriptionFields(values), id_vehiculo: Number(selected().id_vehiculo),
     }), async () => {
       form.reset();
       await demos();
     });
   });
 
-  return { demos };
+  function clear() {
+    loaded += 1;
+    demoHost.replaceChildren();
+    $('demo-form').hidden = true;
+    $('demo-form').reset();
+    $('unit-form').reset();
+    $('inventory-editor').open = false;
+    $('unit-result').textContent = '';
+    $('demo-result').textContent = '';
+    $('inventory-editor').hidden = true;
+  }
+
+  return { demos, clear };
 }

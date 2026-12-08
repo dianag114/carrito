@@ -14,6 +14,7 @@ export function mount(root = globalThis.document, bridge = null) {
 const { document, window, icons } = practiceDOM(root, bridge);
 const {byId, icon, write, log, initReadings, showReadings} = createUI(document);
 let sensorActivation;
+let readingTimer;
 let sample, motion, neutral, filtered, api, socket;
 let pose;
 let catalog = new Map();
@@ -341,6 +342,7 @@ byId("activate").onclick = async () => {
     await sensor.start(activation.signal);
     if (activation.signal.aborted) return;
     input = "sensor";
+    startReadings();
     byId("enable").disabled = false;
     byId("calibrate").disabled = false;
     byId("deactivate").disabled = false;
@@ -354,6 +356,8 @@ byId("activate").onclick = async () => {
 };
 function deactivateSensors() {
   sensorActivation?.abort();
+  clearInterval(readingTimer);
+  readingTimer = undefined;
   sensor.stop();
   byId("sim").hidden = true;
   input = "off";
@@ -395,6 +399,7 @@ byId("simulate").onclick = () => {
   }
   deactivateSensors();
   input = "sim";
+  startReadings();
   byId("sim").hidden = false;
   write("sensor", "Simulación local · Sin lecturas del teléfono");
   write("control-hint", "Elige un movimiento en la simulación.");
@@ -436,7 +441,9 @@ window.addEventListener("offline", () => { if (mode === "REMOTO") release("Red d
 window.screen.orientation?.addEventListener("change", () => {
   if (input === "sensor" && sensorMode === "drive") resetInput();
 });
-setInterval(() => { if (!bridge || bridge.active()) tick(); }, 45);
+function startReadings() {
+  readingTimer ??= setInterval(tick, 45);
+}
 
 function updateMode(next) {
   mode = next;
@@ -674,6 +681,7 @@ byId("hardware-off").onchange = () => {
 };
 window.addEventListener("pagehide", () => {
   if (control.armed) release("Página cerrada");
+  clearInterval(readingTimer);
   sensor.stop();
   tearDownSocket();
 });

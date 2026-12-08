@@ -53,7 +53,7 @@ export async function mountPractice(method, element, bridge) {
   page.className = 'practice-page';
   page.dataset.bsTheme = 'dark';
   page.append(...source.body.childNodes);
-  page.querySelector(simulator[method])?.setAttribute('hidden', '');
+  if (simulator[method]) page.querySelector(simulator[method]).hidden = true;
   if (method === 'manual') {
     page.querySelector('#machine-title').textContent = 'Funciones del mando';
     page.querySelector('#machine-title + button').hidden = true;
@@ -74,7 +74,7 @@ export async function mountPractice(method, element, bridge) {
     page.querySelector('#connection-title + p').textContent = 'La unidad y la conexión se gestionan desde el tablero.';
   }
   root.replaceChildren(bootstrap, style, page);
-  root.addEventListener('click', event => {
+  page.addEventListener('click', event => {
     const link = event.target.closest('a[href^="#"]');
     if (!link) return;
     const target = root.getElementById(link.getAttribute('href').slice(1));

@@ -96,10 +96,10 @@
       <div class="table-wrap"><table><thead><tr><th>ID</th><th>Unidad</th><th>Modelo</th><th>Dispositivo</th></tr></thead>
         <tbody id="inventory"></tbody></table></div>
       <details id="inventory-editor"><summary>Editar unidad autorizada</summary><form id="unit-form" class="resource-form">
-        <label>Nombre <input name="nombre" required></label>
-        <label>Modelo <input name="modelo" required></label>
-        <label>Descripción <input name="descripcion"></label>
-        <label>Microcontrolador <input name="microcontrolador"></label>
+        <label>Nombre <input name="nombre" required maxlength="80"></label>
+        <label>Modelo <input name="modelo" maxlength="80"></label>
+        <label>Descripción <input name="descripcion" maxlength="255"></label>
+        <label>Microcontrolador <input name="microcontrolador" maxlength="50"></label>
         <button type="submit">Guardar unidad</button>
       </form><p id="unit-result" role="status"></p></details>
     </section>
@@ -107,8 +107,8 @@
       <small class="eyebrow">DEMOSTRACIONES</small><h2 id="demos-title">Mis demostraciones</h2>
       <div id="user-demos"></div>
       <form id="demo-form" class="resource-form">
-        <label>Nombre <input name="nombre" required maxlength="120"></label>
-        <label>Descripción <input name="descripcion" maxlength="500"></label>
+        <label>Nombre <input name="nombre" required maxlength="80"></label>
+        <label>Descripción <input name="descripcion" maxlength="255"></label>
         <button type="submit">Crear demostración</button>
       </form>
       <p id="demo-result" role="status"></p>
