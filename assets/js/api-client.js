@@ -5,7 +5,7 @@ export async function request(path,{method='GET',body,signal,csrf}={}){
  const headers={Accept:'application/json'};
  if(body!==undefined)headers['Content-Type']='application/json';
  // El CSRF de órdenes físicas se transmite en el mensaje WSS, no se inventan encabezados REST.
- if(csrf!==undefined)throw new Error('Contrato CSRF REST pendiente de verificar');
+ if(csrf!==undefined)headers['X-CSRF-Token']=csrf;
  const timeout=AbortSignal.timeout(10000);
  const response=await fetch(url,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'include',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([timeout,signal]):timeout});
  const data=await response.json().catch(()=>null);
@@ -13,4 +13,4 @@ export async function request(path,{method='GET',body,signal,csrf}={}){
  if(data===null)throw new Error('Respuesta JSON inválida');
  return data;
 }
-export const api=Object.freeze({health:()=>request(endpoints.health),me:()=>request(endpoints.me),login:(email,password)=>request(endpoints.login,{method:'POST',body:{email,password}}),logout:()=>request(endpoints.logout,{method:'POST'}),catalog:()=>request(endpoints.catalog)});
+export const api=Object.freeze({health:()=>request(endpoints.health),me:()=>request(endpoints.me),login:(email,password)=>request(endpoints.login,{method:'POST',body:{email,password}}),logout:async()=>{const u=await request(endpoints.me);return request(endpoints.logout,{method:'POST',csrf:u.csrf});},catalog:()=>request(endpoints.catalog),vehicles:()=>request(endpoints.vehicles),commands:id=>request(endpoints.commands(id)),state:id=>request(endpoints.state(id)),history:id=>request(endpoints.history(id)),mode:()=>request(endpoints.mode)});
