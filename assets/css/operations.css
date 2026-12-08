@@ -25,3 +25,9 @@
 .scene canvas{touch-action:none}
 @media(max-width:850px){.workgrid{grid-template-columns:minmax(0,1fr)}.operation-actions{justify-content:flex-start}}
 @media(max-width:480px){.workspace{padding:10px}.scene{height:205px}}
+@media(max-width:480px){
+  .method-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .context{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .context .operation-actions,#notice{grid-column:1/-1}
+  .context select{padding-inline:7px;font-size:12px}
+}
