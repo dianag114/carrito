@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/public-catalog",
+      "destination": "https://vehiculoo-iot.duckdns.org/api/catalogo"
+    }
+  ]
+}
