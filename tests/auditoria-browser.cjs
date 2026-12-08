@@ -44,7 +44,9 @@ async function fixture(browser, role) {
       });
       if (pathname === '/api/control/modo') return respond({ modo: 'REAL' });
       if (pathname === '/api/vehiculos') return respond(state.authorized ? [unit] : []);
-      if (!pathname.startsWith('/api/vehiculos/1')) return respond({ detail: 'Sin permiso' }, 403);
+      if (pathname !== '/api/vehiculos/1' && !pathname.startsWith('/api/vehiculos/1/')) {
+        return respond({ detail: 'Sin permiso' }, 403);
+      }
       if (!state.authorized) return respond({ detail: 'Sin permiso' }, 403);
       if (pathname === '/api/vehiculos/1' && request.method() === 'PUT') {
         assert.equal(role, 'ADMINISTRADOR');
@@ -136,6 +138,7 @@ async function operator(browser) {
   const { context, page, state, errors } = await fixture(browser, 'USUARIO');
   await login(page);
   assert.equal(await page.locator('#admin').isVisible(), false);
+  assert.equal(await page.evaluate(async () => (await fetch('/api/vehiculos/2')).status), 403);
   await page.waitForFunction(() => document.getElementById('socket').textContent === 'Conectado');
   await page.locator('select#mode').selectOption('real');
   const arm = page.locator('#context #arm');
@@ -159,6 +162,9 @@ async function operator(browser) {
   assert.equal(await page.locator('#history tr').count(), 1);
   assert.equal(state.monitorCount, 1);
   assert.equal(state.controlCount, 1);
+  state.sockets.control.close({ code: 1001, reason: 'Cierre de prueba' });
+  await value(page, 'control-wss', 'Desconectado');
+  assert.equal(await arm.isDisabled(), true);
 
   state.online = false;
   state.history = [ack(6), ack(5)];
