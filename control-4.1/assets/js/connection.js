@@ -1,3 +1,5 @@
+import {API_BASE,endpoints} from '../../../assets/js/config.js';
+
 export function secureUrl(input, protocol) {
   try {
     const url = new URL(input.trim());
@@ -10,17 +12,18 @@ export function secureUrl(input, protocol) {
 
 export function createApiClient(baseAddress, token, fetcher = fetch) {
   const base = secureUrl(baseAddress, 'https:');
+  if (location.origin !== API_BASE || base.origin !== API_BASE || base.pathname !== '/' || token) throw new Error('Usa el dominio central y la sesión del navegador, sin token manual.');
   if (base.search) throw new Error('La URL de la API debe ir sin parámetros.');
   base.pathname = base.pathname.replace(/\/*$/, '/');
 
   async function get(path, signal) {
     const headers = { Accept: 'application/json' };
-    if (token) headers.Authorization = `Bearer ${token}`;
+    
     const deadline = AbortSignal.timeout(6500);
     const response = await fetcher(new URL(path, base), {
       method: 'GET',
       headers,
-      credentials: 'omit',
+      credentials: 'include',
       cache: 'no-store',
       redirect: 'error',
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
@@ -57,7 +60,8 @@ export function vehicleEvent(raw, id) {
 }
 
 export function watchSocket(address, vehicleId, setStatus, receive) {
-  const url = secureUrl(address, 'wss:');
+  const url = secureUrl(endpoints.monitor(vehicleId), 'wss:');
+  if (location.origin !== API_BASE) throw new Error('Se requiere el dominio central');
   let closed = false;
   let socket;
   let retry;
