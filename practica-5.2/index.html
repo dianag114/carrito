@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b1a">
+  <meta name="description" content="Controla una excavadora virtual con el giroscopio y el acelerómetro de tu teléfono.">
+  <title>Control sensorial · Práctica 5.2</title>
+  <link rel="icon" href="./assets/favicon/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/css/bootstrap.min.css">
+  <link rel="stylesheet" href="./assets/css/styles.css">
+  <script src="./assets/js/lucide.min.js" defer></script>
+  <script src="./assets/js/app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#panel">Ir a controles</a>
+  <header class="topbar">
+    <div class="shell navbar-layout">
+      <a class="brand" href="#inicio" aria-label="Sensor IoT, inicio">
+        <span class="brand-icon"><i data-lucide="activity"></i></span>
+        <span>Sensor<span class="brand-accent">IoT</span></span>
+      </a>
+      <nav aria-label="Navegación principal">
+        <a href="#panel">Control</a><a href="#guia">Gestos</a><a href="#conexion">Conexión</a>
+      </nav>
+      <span class="mode-badge"><span class="led"></span><span id="mode">LOCAL</span></span>
+    </div>
+  </header>
+
+  <main class="shell" id="inicio">
+    <section class="hero" aria-labelledby="page-title">
+      <div class="hero-content">
+        <p class="hero-label"><i data-lucide="smartphone"></i> Práctica 5.2 · Electrónica sensorial</p>
+        <h1 id="page-title">Control <span>sensorial</span></h1>
+        <p>Convierte los movimientos de tu teléfono en acciones de la excavadora virtual.</p>
+        <a class="button action" href="#panel"><i data-lucide="move-up-right"></i> Abrir controles</a>
+      </div>
+      <div class="hero-art" aria-hidden="true"></div>
+    </section>
+
+    <div class="system-strip" aria-label="Estado del sistema">
+      <div><i data-lucide="shield-check"></i><span>Control</span><strong id="state" role="status">DESARMADO</strong></div>
+      <div><i data-lucide="cloud"></i><span>API AWS</span><strong id="api">Sin verificar</strong></div>
+      <div><i data-lucide="radio"></i><span>WebSocket</span><strong id="wss">Sin verificar</strong></div>
+      <div><i data-lucide="database"></i><span>RDS MySQL</span><strong id="rds">Sin verificar</strong></div>
+    </div>
+
+    <div class="dashboard" id="panel">
+      <section class="panel sensor-panel" aria-labelledby="sensor-title">
+        <div class="panel-heading">
+          <span class="panel-icon violet"><i data-lucide="smartphone"></i></span>
+          <div><h2 id="sensor-title">Sensores del teléfono</h2><p id="sensor" role="status">Sensores apagados. Actívalos para calibrar.</p></div>
+        </div>
+        <div class="instrument" aria-hidden="true">
+          <div class="instrument-label">Postura relativa</div>
+          <div class="phone-stage">
+            <div class="phone-ring"></div>
+            <div id="phone"><span class="phone-speaker"></span><span class="phone-cross"></span><span class="phone-home"></span></div>
+          </div>
+          <div class="compass"><span>0°</span><div id="dial"><i data-lucide="navigation-2"></i></div><small>Giro α</small></div>
+        </div>
+        <dl id="readings" class="readings" aria-label="Lecturas de orientación y aceleración"></dl>
+        <div class="panel-actions">
+          <button type="button" class="button action" id="activate"><i data-lucide="power"></i> Activar sensores</button>
+          <button type="button" class="button secondary" id="calibrate" disabled><i data-lucide="crosshair"></i> Calibrar</button>
+          <button type="button" class="button secondary" id="deactivate" disabled><i data-lucide="circle-off"></i> Desactivar</button>
+        </div>
+        <p class="calibration-status" id="calibration" role="status">Postura sin calibrar</p>
+        <p class="calibration-status" id="bucket-reading" hidden></p>
+      </section>
+
+      <section class="panel drive-panel" aria-labelledby="drive-title">
+        <div class="panel-heading">
+          <span class="panel-icon teal"><i data-lucide="gamepad-2"></i></span>
+          <div><h2 id="drive-title">Control de la excavadora</h2><p id="control-hint" role="status">Activa los sensores para empezar.</p></div>
+        </div>
+        <div class="simulator">
+          <div class="sim-caption"><span><span class="led"></span> Vista del simulador</span><button id="reset-simulator" type="button" class="icon-button" aria-label="Reiniciar posición del simulador"><i data-lucide="rotate-ccw"></i></button></div>
+          <canvas id="simulator-canvas" width="520" height="222" aria-label="Vista superior de la excavadora virtual">Vista de la excavadora virtual.</canvas>
+        </div>
+        <div class="panel-actions main-actions">
+          <button type="button" id="enable" class="button enable" aria-describedby="control-hint"><i data-lucide="hand"></i> Mantener para habilitar</button>
+          <button type="button" id="stop" class="button stop"><i data-lucide="octagon"></i> DETENER</button>
+        </div>
+        <label class="sensor-mode" for="sensor-mode">Control del teléfono
+          <select id="sensor-mode" class="form-select">
+            <option value="drive">Orugas · Vertical</option>
+            <option value="cabin">Cabina · De lado</option>
+            <option value="bucket">Pala · Sacudidas</option>
+          </select>
+        </label>
+        <div id="touch" class="touch-controls" hidden>
+          <label for="extra-command">Otros mecanismos del catálogo</label>
+          <select id="extra-command" class="form-select"></select>
+          <button id="extra-trigger" type="button" class="button secondary">Accionar</button>
+        </div>
+        <dl class="results">
+          <div><dt>Gesto detectado</dt><dd id="gesture">—</dd></div>
+          <div><dt>Comando solicitado</dt><dd id="requested">—</dd></div>
+          <div><dt>Respuesta REST</dt><dd id="http">—</dd></div>
+          <div><dt>Último evento WSS</dt><dd id="event">—</dd></div>
+        </dl>
+        <button id="simulate" type="button" class="button secondary simulate-button"><i data-lucide="monitor"></i> Simular en escritorio</button>
+        <div id="sim" class="simulation-controls" hidden>
+          <p>Modo local. Cada botón ejecuta una prueba breve.</p>
+          <div class="simulation-grid" id="sim-actions"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel guide-panel" id="guia" aria-labelledby="guide-title">
+      <div class="panel-heading">
+        <span class="panel-icon pink"><i data-lucide="move-3d"></i></span>
+        <div><h2 id="guide-title">Guía de movimientos</h2><p>Elige Orugas, Cabina o Pala en Control del teléfono y espera a que indique Listo.</p></div>
+      </div>
+      <div class="gesture-grid" id="gestures"></div>
+    </section>
+
+    <div class="lower-grid" id="conexion">
+      <section class="panel" aria-labelledby="connection-title">
+        <div class="panel-heading"><span class="panel-icon violet"><i data-lucide="plug-zap"></i></span>
+          <div><h2 id="connection-title">Conexión AWS</h2><p>Configura los datos de tu instancia para validar REST y WSS.</p></div>
+        </div>
+        <details class="connection-details">
+          <summary>Configurar conexión remota</summary>
+          <form id="session" class="settings-form">
+            <label class="full">API HTTPS <input id="https" class="form-control" type="url" placeholder="https://tu-api" required></label>
+            <label>Vehículo <input id="vehicle" class="form-control" type="number" min="1" required></label>
+            <label>Correo <input id="email" class="form-control" type="email" autocomplete="username"></label>
+            <label>Contraseña <input id="password" class="form-control" type="password" autocomplete="current-password"></label>
+            <label>Token REST temporal <input id="token" class="form-control" type="password" autocomplete="off"></label>
+            <label class="full">URL WSS <input id="socketUrl" class="form-control" type="text" placeholder="wss://tu-api/ruta-confirmada"></label>
+            <label class="full">Mensaje inicial JSON WSS, si se requiere <textarea id="socketMessage" class="form-control" rows="2" placeholder='{"tipo":"…","token":"{token}"}'></textarea></label>
+            <label>Campo de confirmación WSS <input id="readyField" class="form-control"></label>
+            <label>Valor de confirmación WSS <input id="readyValue" class="form-control"></label>
+            <label class="full confirmation"><input id="hardware-off" type="checkbox"> El vehículo físico está desconectado.</label>
+            <div class="panel-actions full">
+              <button class="button action" type="submit">Cargar catálogo</button>
+              <button class="button secondary" type="button" id="connect" disabled>Conectar WSS</button>
+              <button class="button secondary" type="button" id="history" disabled>Consultar historial</button>
+              <button class="button secondary" type="button" id="local">Volver a local</button>
+            </div>
+          </form>
+          <div id="mapping" class="settings-form"></div>
+          <pre id="historyResult"></pre>
+        </details>
+      </section>
+      <section class="panel" aria-labelledby="log-title">
+        <div class="panel-heading console-heading"><span class="panel-icon teal"><i data-lucide="terminal"></i></span>
+          <div><h2 id="log-title">Consola</h2><p>Registro de la sesión</p></div>
+          <button class="button secondary clear-button" type="button" id="clear-log">Limpiar</button>
+        </div>
+        <ol id="log" aria-label="Eventos recientes"></ol>
+      </section>
+    </div>
+    <footer><span>Práctica 5.2 · Electrónica sensorial para IoT</span><span>Diana Laura González Rivera</span></footer>
+  </main>
+</body>
+</html>

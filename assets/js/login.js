@@ -1,19 +1,27 @@
-import {api} from './api-client.js';
-import {API_BASE} from './config.js';
-const form=document.querySelector('#login'),message=document.querySelector('#message'),button=form.querySelector('button');
-const sameOrigin=location.origin===API_BASE;
-if(!sameOrigin){
- for(const input of form.querySelectorAll('input')){input.disabled=true;input.hidden=true;}
- for(const label of form.querySelectorAll('label'))label.hidden=true;
- button.textContent='Ingresar';message.textContent='El acceso de administrador y usuario se realiza en el servidor de la plataforma.';
-}
-form.addEventListener('submit',async e=>{
- e.preventDefault();
- if(!sameOrigin){location.assign(API_BASE+'/plataforma/');return;}
- button.disabled=true;message.textContent='Verificando sesión…';
- try{const user=await api.login(form.email.value,form.password.value);form.password.value='';if(!['ADMINISTRADOR','USUARIO'].includes(user.rol))throw new Error('Rol no reconocido');location.assign('./dashboard.html');}
- catch(err){message.textContent=err.message;}finally{button.disabled=false;}
-});
-document.querySelector('#guest').addEventListener('click',()=>location.assign('./dashboard.html?guest=1'));
+import { api } from './api-client.js';
 
-(async()=>{const host=document.querySelector('#entry-catalog');try{const data=sameOrigin?await api.catalog():await fetch('./public-catalog',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Catálogo no disponible');return r.json();});for(const m of data.modelos){const item=document.createElement('article'),h=document.createElement('h3'),p=document.createElement('p');h.textContent=m.nombre;p.textContent=m.descripcion||'';item.append(h,p);host.append(item);}}catch(e){host.textContent='Catálogo temporalmente no disponible';}})();
+const form = document.getElementById('login');
+const message = document.getElementById('message');
+const submit = document.getElementById('submit');
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  submit.disabled = true;
+  message.hidden = true;
+  try {
+    await api.login(form.email.value.trim(), form.password.value);
+    const user = await api.me();
+    if (!['ADMINISTRADOR', 'USUARIO'].includes(user.rol)) throw new Error('Rol sin acceso a la plataforma.');
+    location.assign('./dashboard.html');
+  } catch (error) {
+    message.textContent = error.status === 401 ? 'No se pudo iniciar sesión. Verifica tus credenciales.' :
+      error.status === 403 ? 'El servidor rechazó el inicio de sesión.' :
+      'No se pudo establecer una sesión con el servidor.';
+    message.hidden = false;
+  } finally {
+    form.password.value = '';
+    submit.disabled = false;
+  }
+});
+
+document.getElementById('guest').onclick = () => location.assign('./dashboard.html?guest=1');

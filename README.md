@@ -1,41 +1,35 @@
-# Frontend Vehículo IoT
+# Vehículo IoT
 
-Aplicación web estática para las prácticas 4.1 (control) y 4.2 (monitoreo). No requiere Node.js ni dependencias de frontend.
+Plataforma estática de las prácticas 4.1 a 5.4. El acceso 4.3 usa la sesión de FastAPI. El tablero conserva una sola instancia del gemelo y del monitoreo 4.2, y monta cada práctica original dentro de un Shadow DOM.
 
-## Archivos
-- `index.html`: estructura de la interfaz.
-- `assets/css/styles.css` contiene los estilos.
-- `assets/js/app.js` conecta el panel a REST y WebSocket.
-- `assets/img/` contiene las imágenes del sitio.
-- `assets/favicon/favicon.ico` contiene el icono de la pestaña.
+| Práctica | Código incorporado |
+| --- | --- |
+| 4.1 Control | `control-4.1/`, joystick, mandos y secuencias originales |
+| 4.2 Monitoreo | `assets/js/operations.js`, historial REST y eventos WSS |
+| 4.3 Administración | `index.html`, `dashboard.html` y `assets/js/resources.js` |
+| 5.1 Visión | `practica-5.1/` de `56f1cc9`, MediaPipe y recursos locales |
+| 5.2 Sensores | `practica-5.2/` de `ed3e904`, motores de orientación y aceleración |
+| 5.3 Voz | `practica-5.3/` de `b6e23e4`, micrófono, Ruki e intérprete local |
+| 5.4 Gemelo | `assets/js/twin-*`, geometría de `bd51589`, Three.js y OrbitControls |
 
-## Ejecución local
-1. Inicia FastAPI desde la raíz del repositorio del backend:
-   ```bash
-   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-   ```
-2. En la raíz de este repositorio, ejecuta `python -m http.server 5500` y abre `http://localhost:5500/`.
-3. En Configuración, escribe `http://127.0.0.1:8000` si el navegador y FastAPI están en la misma computadora. Si accedes desde un celular, usa la IP local de la computadora que ejecuta FastAPI.
-4. La aplicación consulta `/health`, carga `/api/vehiculos` y solicita los comandos, estado, historial y demostraciones del vehículo seleccionado.
+El encabezado visible del gemelo usa «5.3 Gemelo digital» por requerimiento visual. El modelo 5.4 conserva las medidas en metros. Las velocidades y los límites de `twin-motion.js` son parámetros de simulación y estimación.
 
-## Publicación en GitHub Pages
-Publica la raíz de este repositorio como sitio estático. La URL del backend debe ser pública y accesible por HTTPS. El navegador utilizará WSS automáticamente cuando la API use HTTPS. GitHub Pages no aloja FastAPI ni conecta directamente con Amazon RDS.
+## Integración y publicación
 
-## Compatibilidad con la API actual
-Se utilizan las rutas existentes:
-- `GET /health`
-- `GET /api/vehiculos`
-- `GET /api/vehiculos/{id}/comandos`
-- `GET /api/vehiculos/{id}/estado`
-- `POST /api/historial`
-- `GET /api/vehiculos/{id}/historial?limite=10`
-- `GET /api/vehiculos/{id}/demos`
-- `GET /api/demos/{id}/movimientos`
-- `WS /ws/{id}`
+- Vercel aloja los archivos estáticos. `vercel.json` reenvía las rutas HTTP seleccionadas al FastAPI existente. La sesión requiere que FastAPI acepte el origen correspondiente y que el navegador reciba la cookie de sesión con sus atributos originales.
+- Para operación WSS, sirve el mismo árbol estático bajo `/plataforma/` en `https://vehiculoo-iot.duckdns.org`. Mantén las rutas `/api/`, `/health` y `/ws/` en sus bloques existentes. El frontend abre WSS directamente en AWS desde ese mismo origen, con la sesión HttpOnly y el CSRF que devuelve `GET /api/me`.
+- La integración física requiere el modo REAL informado por FastAPI, permiso de la unidad, catálogo WSS y REST coincidente, estado conectado y habilitación manual. El candado del navegador abarca pestañas del mismo origen. La exclusividad entre clientes y la parada ante pérdida del enlace requieren garantías en FastAPI y en el dispositivo.
+- El cliente marca como pose estimada los cambios procedentes de registros `ESP8266_ACK`. El historial físico se consulta por REST. Los eventos locales caducan y se mantienen fuera de RDS.
+- El catálogo de invitados utiliza exclusivamente el listado público. La prueba local habilita avance, retroceso, giros de orugas y detención durante dos minutos.
+- La edición de unidades y demostraciones usa rutas que figuran en OpenAPI. El repositorio público del backend original contiene la versión de `/status` y `/ws`. Los permisos y nuevas operaciones administrativas deben integrarse en el código del servicio desplegado, que usa otro contrato.
+- La interpretación integrada usa el motor local original. Gemini y Groq requieren configurar el backend de la práctica 5.3 con las claves en el servidor.
 
-**Importante sobre el hardware:** el WebSocket actual acepta mensajes y los retransmite a los clientes conectados al mismo vehículo; no existe todavía un consumidor que traduzca esos mensajes a instrucciones del microcontrolador. Por eso, el panel implementa la comunicación y la emisión de eventos, pero no se debe afirmar que el vehículo físico se mueve hasta integrar y probar ese puente.
+## Pruebas
 
-## Seguridad
-- No publiques `.env`, contraseñas de RDS ni tokens en GitHub Pages.
-- Usa HTTPS/WSS en despliegue.
-- Restringe CORS a los dominios de confianza antes de publicar el backend en producción.
+```sh
+for practice in practica-5.1 practica-5.2 practica-5.3; do
+  (cd "$practice" && npm test) || exit 1
+done
+```
+
+Para revisar la interfaz estática en local, ejecuta `python -m http.server 3000` desde la raíz y abre `http://localhost:3000/`. El catálogo y la sesión requieren las rutas de FastAPI o las reescrituras HTTP del despliegue. La cámara y los sensores requieren HTTPS o localhost y permiso del navegador.

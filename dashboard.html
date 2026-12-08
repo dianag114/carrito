@@ -1,20 +1,124 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vehículo IoT · Centro de operaciones</title><link rel="icon" href="./control-4.1/assets/favicon/control.png"><link rel="stylesheet" href="./assets/css/theme.css"><link rel="stylesheet" href="./assets/css/operations.css"><script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script></head>
-<body><header class="topbar"><a class="brand" href="./index.html">VEHÍCULO<span>.IOT</span></a><span id="identity">Verificando acceso…</span><button id="logout" hidden>Cerrar sesión</button></header>
-<main class="workspace"><section class="twin panel" aria-label="Gemelo digital"><div class="twin-head"><div><small class="eyebrow">4.3 · PLATAFORMA COMERCIAL / 5.4</small><h1>Gemelo digital <span>970 TOP</span></h1></div><span class="tag" id="pose">Pose estimada</span></div><div id="scene" class="scene"><img id="fallback" src="./control-4.1/assets/images/excavadora.webp" alt="Referencia visual de la excavadora"><div class="scene-label">MODELO ARTICULADO · ESCALA REAL</div></div><div class="twin-footer"><span>Modo <strong id="mode-label">Sin conexión</strong></span><span>Comando <strong id="reported">—</strong></span><span id="clock">Pose sin telemetría medida</span><button id="reset-pose">Restablecer vista</button></div></section>
-<section class="panel context"><div><label for="unit">Unidad seleccionada</label><select id="unit" disabled></select></div><div><label for="mode">Modo de operación</label><select id="mode" disabled><option value="demo">DEMO · simulación local</option><option value="real">REAL · unidad autorizada</option></select></div><div class="connectivity"><span>API <b id="api-status">—</b></span><span>RDS <b id="db-status">—</b></span><span>WSS <b id="socket">—</b></span></div><p id="notice" role="status">Verificando permisos…</p></section>
-<div class="workgrid"><section class="panel" id="control"><small class="eyebrow" id="method-label">4.1 · CONTROL</small><h2 id="method-title">Control de movimiento</h2>
-<div class="method-tabs" role="group" aria-label="Método de entrada"><button data-method="manual" aria-pressed="true">Joystick</button><button data-method="vision" aria-pressed="false">Gestos</button><button data-method="sensor" aria-pressed="false">Giroscopio</button><button data-method="voice" aria-pressed="false">Voz</button></div>
-<div id="input-note" role="status" class="muted"></div>
-<div id="panel-manual" class="manual-grid"><div><div id="joystick" class="joystick" tabindex="0" aria-label="Joystick: usa las flechas o arrastra"><span class="up">▲</span><span class="left">◀</span><span class="right">▶</span><span class="down">▼</span><span id="knob"></span></div></div><div class="movement-grid" id="buttons"></div></div>
-<div id="panel-vision" hidden><div class="camera-view"><video id="camera" autoplay muted playsinline></video><canvas id="landmarks"></canvas></div><p class="muted">Calibra con una palma abierta y recta. Índice arriba/abajo: avanzar/retroceder. Inclina la palma: girar. Puño: detener.</p></div>
-<div id="panel-sensor" hidden><div class="sensor-view"><div class="sensor-cross"><span id="sensor-dot"></span></div><div>Beta <b id="beta">—</b>° · Gamma <b id="gamma">—</b>°</div></div><p class="muted">Calibra la posición neutral al activar. Inclina el dispositivo para dirigirlo.</p></div>
-<div id="panel-voice" hidden><div class="voice-view"><span class="voice-icon">MIC</span><p id="transcript">Pulsa activar y pronuncia un comando del catálogo.</p></div><p class="muted">Revisa y confirma la orden antes de enviarla.</p></div>
-<div class="method-actions"><button id="start-input" hidden>Activar método</button><button id="end-input" hidden>Desactivar método</button><button id="confirm-voice" hidden>Confirmar orden</button></div>
-<button class="stop" id="stop" data-code="9">■ DETENER</button>
-<div class="demo-line"><button id="demo" disabled>Ejecutar DEMO local</button><button id="cancel" disabled>Cancelar DEMO</button><button id="arm" hidden>Habilitar órdenes reales</button></div>
-<p class="muted" id="control-note" role="status">Los movimientos físicos están bloqueados hasta validar el dispositivo.</p><p>Solicitado: <strong id="requested">—</strong></p><p>Respuesta WSS: <strong id="control-wss">—</strong></p></section>
-<section class="panel" id="monitor"><small class="eyebrow">4.2 · MONITOREO</small><h2>Actividad y estado</h2><div class="monitor-stats"><div><small>Último comando registrado</small><strong id="last">—</strong></div><div><small>Estado almacenado</small><strong id="connected">—</strong></div></div><p class="muted" id="updated">Sin consulta</p><h3>Últimos 10 movimientos individuales</h3><div class="table-wrap"><table><thead><tr><th>Comando</th><th>Fecha</th><th>Origen</th></tr></thead><tbody id="history"></tbody></table></div><p id="empty" class="muted">Sin registros consultados</p><div id="local-log-area" hidden><h3>Actividad DEMO · no persistida</h3><div class="table-wrap"><table><thead><tr><th>Comando</th><th>Hora</th><th>Método</th></tr></thead><tbody id="local-log"></tbody></table></div></div><p class="muted">El historial real conserva exclusivamente los registros de RDS; los eventos de prueba no se mezclan con ellos.</p></section></div>
-<section id="admin" class="panel" hidden><small class="eyebrow">4.3 · ADMINISTRACIÓN</small><h2>Gestión comercial</h2><p class="muted">Inventario autorizado por FastAPI. Las altas, asignaciones, clientes y edición de demos requieren rutas administrativas de escritura aún pendientes.</p><div class="table-wrap"><table><thead><tr><th>ID</th><th>Unidad</th><th>Modelo</th><th>Dispositivo</th></tr></thead><tbody id="inventory"></tbody></table></div></section>
-<section id="user-area" class="panel" hidden><small class="eyebrow">MIS VEHÍCULOS</small><h2>Mi cuenta y demostraciones</h2><p class="muted">Consulta tus unidades y demos autorizadas. El editor persistente requiere API de escritura.</p><div id="user-demos"></div></section>
-<section id="catalog-area" class="panel" hidden><small class="eyebrow">EXHIBICIÓN</small><h2>Prueba nuestros vehículos IoT</h2><div id="catalog" class="catalog-grid"></div><p class="muted">El invitado sólo utiliza una simulación local limitada. No existe una reserva física ni se escribe historial en RDS.</p></section>
-</main><footer>Desarrollado por Diana Laura González Rivera · 2026</footer><script type="module" src="./assets/js/operations.js"></script></body></html>
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vehículo IoT · Centro de operaciones</title>
+  <link rel="icon" href="./control-4.1/assets/favicon/control.png">
+  <link rel="stylesheet" href="./assets/css/theme.css">
+  <link rel="stylesheet" href="./assets/css/operations.css">
+  <script type="importmap">{"imports":{"three":"./assets/vendor/three/three.module.js","three/addons/":"./assets/vendor/three/"}}</script>
+  <script defer src="./control-4.1/assets/js/lucide.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./index.html">VEHÍCULO<span>.IOT</span></a>
+    <span id="identity">Verificando acceso…</span>
+    <button id="logout" hidden>Cerrar sesión</button>
+  </header>
+  <main class="workspace">
+    <section class="twin panel" aria-labelledby="twin-title">
+      <div class="twin-head">
+        <div><h1 id="twin-title">5.3 Gemelo digital</h1><small class="eyebrow">EXCAVADORA 970 TOP</small></div>
+        <span class="tag" id="pose">Pose estimada</span>
+      </div>
+      <div id="scene" class="scene">
+        <img id="fallback" src="./control-4.1/assets/images/excavadora.webp" alt="Referencia visual de la excavadora">
+        <div class="scene-label">MODELO ARTICULADO · ESCALA REAL</div>
+      </div>
+      <div class="twin-footer">
+        <span>Modo <strong id="mode-label">DEMO local</strong></span>
+        <span>Comando <strong id="reported">—</strong></span>
+        <span id="clock">Pose sin telemetría medida</span>
+        <button id="reset-pose">Restablecer vista</button>
+      </div>
+    </section>
+    <section id="context" class="panel context">
+      <div><label for="unit">Unidad seleccionada</label><select id="unit" disabled></select></div>
+      <div><label for="mode">Modo de operación</label><select id="mode" disabled>
+        <option value="demo">DEMO · simulación local</option>
+        <option value="real" disabled>REAL · unidad autorizada</option>
+      </select></div>
+      <div class="operation-actions">
+        <button id="arm" type="button" hidden>Habilitar órdenes reales</button>
+        <button class="stop" id="stop" type="button">DETENER</button>
+      </div>
+      <p id="notice" role="status">Verificando permisos…</p>
+    </section>
+    <div class="workgrid">
+      <section id="control" aria-label="Métodos de control">
+        <div class="method-tabs" role="group" aria-label="Método de control">
+          <button data-method="manual" aria-pressed="true">Joystick</button>
+          <button data-method="vision" aria-pressed="false">Gestos</button>
+          <button data-method="sensor" aria-pressed="false">Giroscopio</button>
+          <button data-method="voice" aria-pressed="false">Voz</button>
+        </div>
+        <p id="practice-error" class="panel" role="alert" hidden></p>
+        <div id="panel-manual" class="practice"></div>
+        <div id="panel-vision" class="practice" hidden></div>
+        <div id="panel-sensor" class="practice" hidden></div>
+        <div id="panel-voice" class="practice" hidden></div>
+      </section>
+      <section class="panel" id="monitor" aria-labelledby="monitor-title">
+        <small class="eyebrow">4.2 · MONITOREO</small>
+        <h2 id="monitor-title">Actividad y estado</h2>
+        <p id="monitored-unit" class="muted">—</p>
+        <div class="monitor-stats">
+          <div><small>Último comando solicitado</small><strong id="requested">—</strong></div>
+          <div><small>Confirmación del dispositivo</small><strong id="last">—</strong></div>
+          <div><small>Respuesta de control</small><strong id="control-wss">—</strong></div>
+          <div><small>Dispositivo físico</small><strong id="connected">—</strong></div>
+        </div>
+        <div class="connectivity">
+          <span>API <b id="api-status">—</b></span>
+          <span>RDS <b id="db-status">—</b></span>
+          <span>WSS <b id="socket">—</b></span>
+        </div>
+        <p class="muted" id="updated">Sin consulta</p>
+        <h3>Últimos 10 movimientos registrados</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Código</th><th>Comando</th><th>Fecha</th><th>Origen</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table></div>
+        <p id="empty" class="muted">Sin registros consultados</p>
+        <div id="local-log-area" hidden>
+          <h3>Actividad DEMO local</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Comando</th><th>Hora</th><th>Método</th></tr></thead>
+            <tbody id="local-log"></tbody>
+          </table></div>
+        </div>
+      </section>
+    </div>
+    <section id="admin" class="panel" hidden>
+      <small class="eyebrow">4.3 · ADMINISTRACIÓN</small>
+      <h2>Gestión comercial</h2>
+      <div class="table-wrap"><table><thead><tr><th>ID</th><th>Unidad</th><th>Modelo</th><th>Dispositivo</th></tr></thead>
+        <tbody id="inventory"></tbody></table></div>
+      <details id="inventory-editor"><summary>Editar unidad autorizada</summary><form id="unit-form" class="resource-form">
+        <label>Nombre <input name="nombre" required></label>
+        <label>Modelo <input name="modelo" required></label>
+        <label>Descripción <input name="descripcion"></label>
+        <label>Microcontrolador <input name="microcontrolador"></label>
+        <button type="submit">Guardar unidad</button>
+      </form><p id="unit-result" role="status"></p></details>
+    </section>
+    <section id="demos-area" class="panel" hidden>
+      <small class="eyebrow">DEMOSTRACIONES</small><h2 id="demos-title">Mis demostraciones</h2>
+      <div id="user-demos"></div>
+      <form id="demo-form" class="resource-form">
+        <label>Nombre <input name="nombre" required maxlength="120"></label>
+        <label>Descripción <input name="descripcion" maxlength="500"></label>
+        <button type="submit">Crear demostración</button>
+      </form>
+      <p id="demo-result" role="status"></p>
+    </section>
+    <section id="catalog-area" class="panel" hidden>
+      <small class="eyebrow">EXHIBICIÓN</small><h2>Catálogo de vehículos IoT</h2>
+      <div id="catalog" class="catalog-grid"></div>
+    </section>
+  </main>
+  <footer>Desarrollado por Diana Laura González Rivera · 2026</footer>
+  <script type="module" src="./assets/js/operations.js"></script>
+</body>
+</html>

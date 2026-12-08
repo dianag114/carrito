@@ -8,13 +8,17 @@ import {API_BASE, endpoints} from '../../../assets/js/config.js';
 import {api as centralApi} from '../../../assets/js/api-client.js';
 import {controlChannel} from '../../../assets/js/ws-client.js';
 
+import { practiceDOM } from '../../../assets/js/practice-dom.js';
+
+export function mount(root = globalThis.document, bridge = null) {
+const { document, window, icons } = practiceDOM(root, bridge);
 let control;
 let session;
 const element = (id) => document.getElementById(id);
 const show = (id, text) => { element(id).textContent = text; };
 const dialog = element('settings-dialog');
 const buttons = new Map();
-const simulator = createSimulator(element('simulator'));
+const simulator = bridge ? { stop() {}, reset: bridge.resetView, setAccessories() {} } : createSimulator(element('simulator'));
 const music = createMusic();
 const accessories = { power: true, speed: 1, light: false, music: false };
 const displayTime = new Intl.DateTimeFormat('es-MX', { timeStyle: 'medium' });
@@ -59,7 +63,7 @@ function renderControls() {
 
 function noteCommand(command) {
   show('requested', commands[command].label);
-  show('http-result', 'Simulación local');
+  show('http-result', bridge ? bridge.status().result : 'Simulación local');
   feedback(`${commands[command].label} · ${displayTime.format(new Date())}`);
   renderControls();
 }
@@ -67,6 +71,7 @@ function noteCommand(command) {
 function apply(command, options) {
   if (command === 'power') {
     accessories.power = !accessories.power;
+    if (!accessories.power) bridge?.stop();
     if (!accessories.power) {
       accessories.music = false;
       music.stop();
@@ -87,6 +92,7 @@ function apply(command, options) {
       }
     }
   } else {
+    if (bridge) return bridge.dispatch(command, { ...options, speed: accessories.speed });
     simulator.run(command, { ...options, speed: accessories.speed });
   }
   simulator.setAccessories(accessories);
@@ -118,10 +124,11 @@ function stopLocal() {
   joystick.reset(false);
   show('stick-state', 'Neutral');
   controller.stop();
+  bridge?.stop();
 }
 
 function startDemo() {
-  if (readOnly || !accessories.power) return;
+  if (readOnly || !accessories.power || (bridge && !bridge.demo())) return;
   const sequence = sequences.find(({ id }) => id === element('demo-list').value);
   if (!sequence) return;
   joystick.reset(false);
@@ -334,7 +341,8 @@ element('return-local').addEventListener('click', () => {
 element('vehicle-select').addEventListener('change', loadVehicle);
 element('open-settings').addEventListener('click', () => {
   if (!readOnly) stopLocal();
-  dialog.showModal();
+  if (bridge) bridge.settings();
+  else dialog.showModal();
 });
 element('close-settings').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => { element('token').value = ''; });
@@ -356,13 +364,55 @@ document.addEventListener('visibilitychange', () => {
 });
 
 element('extra-wrap').hidden = false;
+if (bridge) {
+  for (const [key, label, icon] of [
+    ['raise', 'Subir brazo', 'chevrons-up'], ['lower', 'Bajar brazo', 'chevrons-down'],
+    ['openBucket', 'Abrir pala', 'move-up-right'], ['closeBucket', 'Cerrar pala', 'move-down-left'],
+  ]) {
+    commands[key] = { label, icon };
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'control-button';
+    const mark = document.createElement('i');
+    mark.dataset.lucide = icon;
+    button.append(mark, document.createElement('span'));
+    button.lastElementChild.textContent = label;
+    button.onclick = () => controller.run(key, { duration: 400 });
+    element('extra-buttons').append(button);
+    buttons.set(key, button);
+  }
+}
 loadLocalDemoList();
 renderControls();
-window.lucide?.createIcons();
+icons();
 element('api-url').value=API_BASE;
 element('ws-url').value=endpoints.monitor(1);
 element('token').disabled=true;
-if(location.origin===API_BASE){
+if(!bridge && location.origin===API_BASE){
  centralApi.me().then(()=>element('settings-form').requestSubmit()).catch(()=>feedback('Inicia sesión en el panel para consultar AWS.',true,'remote-feedback'));
 }
 window.addEventListener('pagehide',resetConnection);
+
+
+return {
+  deactivate() {
+    if (dialog.open) dialog.close();
+    stopLocal();
+    music.stop();
+    accessories.music = false;
+    renderControls();
+  },
+  update(status) {
+    show('vehicle', status.unit);
+    show('api-state', status.api);
+    show('db-state', status.rds);
+    show('ws-state', status.wss);
+    if (status.method === 'manual') {
+      show('http-result', status.result);
+      show('ws-result', status.confirmed);
+    }
+  },
+};
+}
+
+if (!new URL(import.meta.url).searchParams.has("embedded")) mount();

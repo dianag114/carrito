@@ -1,8 +1,16 @@
 {
+  "cleanUrls": false,
   "rewrites": [
-    {
-      "source": "/public-catalog",
-      "destination": "https://vehiculoo-iot.duckdns.org/api/catalogo"
-    }
+    { "source": "/backend-health", "destination": "https://vehiculoo-iot.duckdns.org/health" },
+    { "source": "/api/auth/:action(login|logout)", "destination": "https://vehiculoo-iot.duckdns.org/api/auth/:action" },
+    { "source": "/api/me", "destination": "https://vehiculoo-iot.duckdns.org/api/me" },
+    { "source": "/api/catalogo", "destination": "https://vehiculoo-iot.duckdns.org/api/catalogo" },
+    { "source": "/public-catalog", "destination": "https://vehiculoo-iot.duckdns.org/api/catalogo" },
+    { "source": "/api/vehiculos/:path*", "destination": "https://vehiculoo-iot.duckdns.org/api/vehiculos/:path*" },
+    { "source": "/api/vehiculos", "destination": "https://vehiculoo-iot.duckdns.org/api/vehiculos" },
+    { "source": "/api/demos/:path*", "destination": "https://vehiculoo-iot.duckdns.org/api/demos/:path*" },
+    { "source": "/api/demos", "destination": "https://vehiculoo-iot.duckdns.org/api/demos" },
+    { "source": "/api/movimientos-demo/:id", "destination": "https://vehiculoo-iot.duckdns.org/api/movimientos-demo/:id" },
+    { "source": "/api/control/modo", "destination": "https://vehiculoo-iot.duckdns.org/api/control/modo" }
   ]
 }

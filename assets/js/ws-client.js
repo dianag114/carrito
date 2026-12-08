@@ -34,8 +34,11 @@ export function monitorChannel(id,onEvent,onStatus=()=>{}){
   if(location.origin!==API_BASE)throw new Error('Origen no autorizado');
   const socket=new WebSocket(endpoints.monitor(id));
   socket.onopen=()=>onStatus('Conectado');
-  socket.onmessage=e=>{try{const data=JSON.parse(e.data);if(Number(data.id_vehiculo)===Number(id))onEvent(data);}catch{}};
+  socket.onmessage=e=>{try{const data=JSON.parse(e.data);if (data.id_vehiculo == null || Number(data.id_vehiculo) === Number(id)) onEvent(data);}catch{}};
   socket.onerror=()=>onStatus('Error WSS');
   socket.onclose=()=>onStatus('Desconectado');
-  return ()=>socket.close();
+  return () => {
+    socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+    socket.close();
+  };
 }

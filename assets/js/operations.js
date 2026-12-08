@@ -1,54 +1,564 @@
-import {api,request} from './api-client.js';
-import {API_BASE} from './config.js';
-import {monitorChannel,controlChannel} from './ws-client.js';
-import {createJoystick} from '../../control-4.1/assets/js/joystick.js';
-const $=id=>document.getElementById(id),same=location.origin===API_BASE;
-const labels={1:'AVANZAR',2:'RETROCEDER',3:'GIRAR IZQUIERDA',4:'GIRAR DERECHA',5:'SUBIR BRAZO',6:'BAJAR BRAZO',7:'ABRIR PALA',8:'CERRAR PALA',9:'DETENER'};
-const guestCodes=[1,2,3,4,9],sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let role=null,user=null,units=[],twin,closeMonitor,timer,epoch=0,seen=null,refreshing=false,queued=false,demoTimer,holdTimer,guestEnd=0,voiceOrder=null,recognizer,orientationHandler,visionAbort,method='manual',armed=false,channel=null,commandIds=new Map(),inflight=false,stopPending=false,localLog=[],guestTimer;
-const guest=new URLSearchParams(location.search).get('guest')==='1';
-function notice(s){$('notice').textContent=s;}
-function rows(host,items,fields){host.replaceChildren(...items.map(v=>{const tr=document.createElement('tr');for(const f of fields){const td=document.createElement('td');td.textContent=v[f]??'—';tr.append(td);}return tr;}));}
-function localAllowed(code){return $('mode').value==='demo'&&Boolean(role)&&Boolean($('unit').value)&&(role!=='INVITADO'||(Date.now()<guestEnd&&guestCodes.includes(code)));}
-function eligible(){return same&&role==='USUARIO'&&user?.control_habilitado===true&&user.unidades_control?.includes(Number($('unit').value));}
-function realAllowed(code){return $('mode').value==='real'&&eligible()&&armed&&channel?.isReady()&&commandIds.has(code);}
-function allowed(code){return localAllowed(code)||realAllowed(code);}
-function logLocal(code){localLog.unshift({comando:labels[code],hora:new Date().toLocaleTimeString('es-MX'),origen:method.toUpperCase()});localLog=localLog.slice(0,10);rows($('local-log'),localLog,['comando','hora','origen']);}
-function clearMonitor(){for(const id of ['last','connected','updated'])$(id).textContent='—';$('history').replaceChildren();$('empty').textContent='Sin registros consultados';}
-function controls(){const can=allowed(9),manual=method==='manual';joystick.enable(can&&manual);for(const b of $('buttons').children)b.disabled=!manual||!allowed(Number(b.dataset.code));$('stop').disabled=!can;$('demo').disabled=!localAllowed(9)||role==='INVITADO';$('cancel').disabled=!localAllowed(9);$('start-input').disabled=!can;$('arm').hidden=$('mode').value!=='real'||!eligible();$('arm').disabled=!channel?.isReady()||!commandIds.has(9);$('arm').dataset.armed=String(armed);$('arm').textContent=armed?'Deshabilitar órdenes reales':'Habilitar órdenes reales';$('mode-label').textContent=$('mode').value==='demo'?'DEMO local':armed?'REAL · órdenes habilitadas':'REAL · monitoreo';$('local-log-area').hidden=$('mode').value!=='demo';}
-async function realOrder(code){if(!realAllowed(code))return;if(inflight){if(code===9)stopPending=true;return;}const ch=channel,g=epoch;inflight=true;$('requested').textContent=labels[code];$('control-wss').textContent='Enviando '+labels[code]+'…';
- try{let result=await ch.order(commandIds.get(code),user.csrf);if(g!==epoch||ch!==channel)return;$('control-wss').textContent=result.estado||'Respuesta recibida';const id=result.id;for(let i=0;id&&!result.confirmado&&['ACEPTADO','ENVIADO'].includes(result.estado)&&i<20;i++){await sleep(250);if(g!==epoch||ch!==channel)return;if(stopPending)break;result=await ch.status(id);$('control-wss').textContent=result.estado||'Respuesta recibida';}if(result.confirmado&&result.estado==='CONFIRMADO'){$('reported').textContent=labels[code]+' · ACK';$('control-note').textContent='Confirmado por el dispositivo. Pose estimada a partir del historial.';refresh($('unit').value,g);}else if(!stopPending){$('control-note').textContent='No se confirmó el movimiento; no se repetirá automáticamente.';armed=false;}}
- catch(e){if(g===epoch){$('control-wss').textContent=e.message;$('control-note').textContent='Orden sin confirmar. Revisa el dispositivo antes de reactivar.';if(!stopPending)armed=false;}}
- finally{inflight=false;if(g===epoch&&ch===channel){const needStop=stopPending;stopPending=false;controls();if(needStop&&code!==9&&realAllowed(9))realOrder(9);}}
+import { api } from './api-client.js';
+import { API_BASE } from './config.js';
+import { monitorChannel, controlChannel } from './ws-client.js';
+import { commandKeys, labels } from './command-catalog.js';
+import { mountPractice } from './practices.js';
+import { mountResources } from './resources.js';
+
+const $ = id => document.getElementById(id);
+const sameOrigin = location.origin === API_BASE;
+const guest = new URLSearchParams(location.search).get('guest') === '1';
+const guestCodes = new Set([1, 2, 3, 4, 9]);
+const mounted = new Map();
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+let user, selected, twin, closeMonitor, monitorTimer, reconnectTimer, guestTimer;
+let guestEnd = 0;
+let method = 'manual';
+let mode = 'demo';
+let epoch = 0;
+let connectionEpoch = 0;
+let refreshing;
+let refreshQueued = false;
+let historicId = null;
+let localLog = [];
+let channel, commands = new Map(), activeOrder, stopOrder;
+let armed = false;
+let deviceReady = false;
+let serverAllowsReal = false;
+let lastSend = 0;
+let releaseLock;
+let heldMotion;
+let transition = false;
+
+const telemetry = {
+  method, mode, requested: '—', result: '—', confirmed: '—',
+  unit: '—', api: '—', rds: '—', wss: '—',
+};
+const cells = {
+  requested: 'requested', result: 'control-wss', confirmed: 'last',
+  unit: 'monitored-unit', api: 'api-status', rds: 'db-status', wss: 'socket',
+};
+
+function update(values) {
+  Object.assign(telemetry, values);
+  for (const [key, id] of Object.entries(cells)) $(id).textContent = telemetry[key];
+  mounted.get(method)?.update?.({ ...telemetry });
 }
-function pulse(code,duration=200){if(!allowed(code))return;if($('mode').value==='real'){realOrder(code);return;}$('requested').textContent=labels[code];$('reported').textContent=labels[code]+' · DEMO';twin?.move(code,duration);logLocal(code);$('control-note').textContent='Simulación local · sin escritura física ni WSS.';}
-function stop(send=false){clearInterval(holdTimer);clearTimeout(demoTimer);holdTimer=demoTimer=null;twin?.stop();joystick.reset(false);if(send&&allowed(9))pulse(9,0);}
-const joystick=createJoystick($('joystick'),$('knob'),cmd=>{clearInterval(holdTimer);if(!cmd){stop(true);return;}const code={forward:1,reverse:2,tracksLeft:3,tracksRight:4}[cmd];pulse(code);if(localAllowed(code))holdTimer=setInterval(()=>{if(localAllowed(code))twin?.move(code,200);},180);});
-for(let code=1;code<=8;code++){const b=document.createElement('button');b.textContent=labels[code];b.dataset.code=code;b.addEventListener('click',()=>{stop();pulse(code,400);});$('buttons').append(b);}
-async function refresh(id,g){if(g!==epoch)return;if(refreshing){queued=true;return;}refreshing=true;try{const [s,h]=await Promise.all([api.state(id),api.history(id)]);if(g!==epoch)return;$('last').textContent=s.comando??'Sin comando';$('connected').textContent=Number(s.conectado)===1?'Conectado (registro)':'Desconectado (registro)';$('updated').textContent=s.fecha_actualizacion??'—';rows($('history'),h.slice(0,10),['comando','fecha_hora','origen']);$('empty').textContent=h.length?'':'Sin movimientos registrados';const top=h[0]?.id_historial;
- if(seen!==null&&top!==undefined&&top!==seen&&$('mode').value==='real'){const newer=h.filter(x=>Number(x.id_historial)>Number(seen)&&x.origen==='ESP8266_ACK');const last=newer[0];if(last){twin?.move(last.codigo,last.codigo===9?0:200);$('reported').textContent=last.comando+' · ACK';}}
- if(top!==undefined)seen=top;else if(seen===null)seen=0;
- }catch(e){if(g===epoch){clearMonitor();$('empty').textContent=e.message;if(e.status===401||e.status===403){closeMonitor?.();clearInterval(timer);}}}finally{refreshing=false;if(queued){queued=false;const current=$('unit').value;if(current&&same&&role!=='INVITADO')refresh(current,epoch);}}}
-function disconnectControl(){armed=false;const old=channel;channel=null;old?.close();commandIds.clear();stopPending=false;controls();}
-async function connectControl(id,g){if(!eligible()||$('mode').value!=='real')return;try{const rest=await api.commands(id);if(g!==epoch||$('mode').value!=='real')return;const c=controlChannel(id,status=>{if(c!==channel)return;$('control-wss').textContent=status;if(status==='Conectado'){c.catalog().then(r=>{if(c!==channel)return;const ids=new Set(r.comandos.map(x=>Number(x.id_comando)));commandIds=new Map(rest.filter(x=>x.activo&&ids.has(Number(x.id_comando))).map(x=>[Number(x.codigo),Number(x.id_comando)]));$('control-wss').textContent='Catálogo WSS · '+commandIds.size+' comandos';controls();}).catch(e=>{$('control-wss').textContent=e.message;});}else{armed=false;controls();}});channel=c;}catch(e){$('control-wss').textContent=e.message;}}
-function selectUnit(){disableInputs();disconnectControl();closeMonitor?.();clearInterval(timer);const g=++epoch;seen=null;localLog=[];rows($('local-log'),[],[]);clearMonitor();$('socket').textContent='Sin conexión';$('reported').textContent='—';twin?.reset();controls();const id=$('unit').value;if(!id||!same||role==='INVITADO')return;refresh(id,g);if(role==='USUARIO')request('/api/vehiculos/'+encodeURIComponent(id)+'/demos').then(d=>{if(g===epoch)$('user-demos').textContent=d.map(x=>x.nombre).join(' · ')||'Sin demos';}).catch(e=>{if(g===epoch)$('user-demos').textContent=e.message;});try{closeMonitor=monitorChannel(id,e=>{if(g===epoch&&['conexion','latido','historial_actualizado'].includes(e.tipo))refresh(id,g);},s=>{if(g===epoch)$('socket').textContent=s;});timer=setInterval(()=>refresh(id,g),10000);}catch(e){notice(e.message);}connectControl(id,g);}
-function configureUnits(data){units=data;$('unit').replaceChildren(...data.map(v=>new Option(v.nombre+' · ID '+v.id_vehiculo,v.id_vehiculo)));$('unit').disabled=!data.length;$('mode').disabled=!data.length;selectUnit();}
-function renderCatalog(data){$('catalog').replaceChildren(...data.modelos.map(m=>{const el=document.createElement('article'),h=document.createElement('strong'),p=document.createElement('p');h.textContent=m.nombre;p.textContent=m.descripcion??'';el.append(h,p);return el;}));}
-async function init(){controls();try{if(guest){role='INVITADO';$('identity').textContent='INVITADO · exhibición virtual';$('catalog-area').hidden=false;$('mode').querySelector('[value=real]').disabled=true;guestEnd=Date.now()+120000;let cat;try{cat=same?await api.catalog():await fetch('./public-catalog',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();});}catch{cat={modelos:[],exhibicion:[{id_vehiculo:'local',nombre:'Excavadora virtual 970 TOP'}]};}renderCatalog(cat);configureUnits(cat.exhibicion);notice('Exhibición virtual · 2 minutos · no controla unidades privadas');guestTimer=setInterval(()=>{const left=Math.max(0,Math.ceil((guestEnd-Date.now())/1000));$('clock').textContent='DEMO local · '+left+' s';if(!left){disableInputs();controls();clearInterval(guestTimer);notice('Prueba local finalizada.');}},1000);return;}
- if(!same){location.replace('./index.html');return;}user=await api.me();if(!['ADMINISTRADOR','USUARIO'].includes(user.rol))throw Error('Rol no autorizado');role=user.rol;$('identity').textContent=user.nombre+' · '+role;$('logout').hidden=false;$('admin').hidden=role!=='ADMINISTRADOR';$('user-area').hidden=role!=='USUARIO';const data=await api.vehicles();if(role==='ADMINISTRADOR')rows($('inventory'),data,['id_vehiculo','nombre','modelo','microcontrolador']);configureUnits(data);notice(role==='ADMINISTRADOR'?'Inventario autorizado · operaciones privadas requieren consentimiento.':'Mis vehículos · REAL requiere autorización y dispositivo conectado.');const h=await api.health();$('api-status').textContent=h.api==='disponible'?'Disponible':'Sin verificar';$('db-status').textContent=h.rds==='conectado'?'Conectado':'Sin verificar';
- }catch(e){notice(e.message);$('identity').textContent='Sesión no disponible';if(e.status===401)location.replace('./index.html');}}
-function disableInputs(){if(orientationHandler)window.removeEventListener('deviceorientation',orientationHandler);orientationHandler=null;visionAbort?.abort();visionAbort=null;recognizer?.abort();recognizer=null;voiceOrder=null;$('confirm-voice').hidden=true;$('end-input').hidden=true;stop();}
-function switchMethod(m){disableInputs();method=m;for(const k of ['manual','vision','sensor','voice']){$('panel-'+k).hidden=k!==m;document.querySelector('[data-method="'+k+'"]').setAttribute('aria-pressed',String(k===m));}const names={manual:['4.1 · CONTROL','Joystick y botones'],vision:['5.1 · VISIÓN ARTIFICIAL','Control con gestos'],sensor:['5.2 · SENSORES','Control por giroscopio'],voice:['5.3 · VOZ','Control por voz']};$('method-label').textContent=names[m][0];$('method-title').textContent=names[m][1];$('start-input').hidden=m==='manual';$('input-note').textContent=m==='manual'?'Selecciona un movimiento.':'Activa el método y autoriza el acceso al dispositivo.';controls();}
-for(const b of document.querySelectorAll('[data-method]'))b.addEventListener('click',()=>{if(armed&&method!==b.dataset.method)stop(true);switchMethod(b.dataset.method);});
-$('unit').addEventListener('change',selectUnit);$('mode').addEventListener('change',()=>{disableInputs();disconnectControl();controls();connectControl($('unit').value,epoch);});$('stop').addEventListener('click',()=>{disableInputs();stop(true);});$('cancel').addEventListener('click',()=>stop(true));$('reset-pose').addEventListener('click',()=>{stop();twin?.reset();});$('logout').addEventListener('click',async()=>{try{disableInputs();disconnectControl();await api.logout();location.assign('./index.html');}catch(e){notice(e.message);}});
-$('arm').addEventListener('click',()=>{if(armed){stop(true);armed=false;controls();return;}if(!eligible()||!channel?.isReady()||!commandIds.has(9))return;if(!confirm('Habilitar pulsos reales sólo con la excavadora en zona despejada, supervisada y con detención física disponible. ¿Continuar?'))return;armed=true;controls();$('control-note').textContent='Modo real habilitado · un pulso por orden. El servidor comprueba dispositivo y permisos.';});
-$('demo').addEventListener('click',()=>{stop();if(!localAllowed(1)||role==='INVITADO')return;const seq=[1,3,5,7,8,6,2,9];let i=0;function next(){if(!localAllowed(9)||i===seq.length){stop();return;}pulse(seq[i++],500);demoTimer=setTimeout(next,650);}next();});
-$('end-input').addEventListener('click',()=>{disableInputs();stop(true);$('input-note').textContent='Método desactivado';});
-$('start-input').addEventListener('click',async()=>{if(!allowed(9))return;disableInputs();const m=method;$('end-input').hidden=false;try{
- if(m==='vision'){const ac=new AbortController();visionAbort=ac;$('input-note').textContent='Cargando MediaPipe…';const {startVision}=await import('./vision-input.js');if(ac.signal.aborted)return;await startVision($('camera'),$('landmarks'),{signal:ac.signal,onCommand:c=>{if(method==='vision'&&!ac.signal.aborted)pulse(c);},onStatus:s=>{$('input-note').textContent=s;}});}
- else if(m==='sensor'){if(typeof DeviceOrientationEvent==='undefined')throw Error('Sensor no disponible');if(typeof DeviceOrientationEvent.requestPermission==='function'&&await DeviceOrientationEvent.requestPermission()!=='granted')throw Error('Permiso denegado');if(method!==m)return;let neutral=null,lastCode=9,stable=0,candidate=9;orientationHandler=e=>{if(e.beta==null||e.gamma==null)return;if(!neutral)neutral=[e.beta,e.gamma];const b=e.beta-neutral[0],g=e.gamma-neutral[1];$('beta').textContent=b.toFixed(0);$('gamma').textContent=g.toFixed(0);$('sensor-dot').style.transform='translate('+Math.max(-55,Math.min(55,g))+'px,'+Math.max(-55,Math.min(55,b))+'px)';const c=Math.abs(g)>25?(g>0?4:3):Math.abs(b)>25?(b>0?2:1):9;if(c!==candidate){candidate=c;stable=performance.now();}if(c!==lastCode&&(c===9||performance.now()-stable>200)){lastCode=c;pulse(c);} };window.addEventListener('deviceorientation',orientationHandler);$('input-note').textContent='Giroscopio activo · regresa a neutral para detener.';}
- else if(m==='voice'){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)throw Error('Reconocimiento de voz no disponible');recognizer=new SR();recognizer.lang='es-MX';recognizer.onresult=e=>{const clean=t=>t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();const t=e.results[0][0].transcript;$('transcript').textContent=t;const code=Object.keys(labels).find(k=>clean(t)===clean(labels[k]));voiceOrder=Number(code);$('input-note').textContent=code&&allowed(voiceOrder)?'Confirmar: '+labels[voiceOrder]:'Orden no reconocida o no autorizada';$('confirm-voice').hidden=!(code&&allowed(voiceOrder));};recognizer.onerror=e=>{$('input-note').textContent='Voz: '+e.error;};recognizer.start();}}
- catch(e){if(method===m){disableInputs();$('input-note').textContent=e.message;}}});
-$('confirm-voice').addEventListener('click',()=>{if(voiceOrder)pulse(voiceOrder,400);voiceOrder=null;$('confirm-voice').hidden=true;});
-window.addEventListener('blur',()=>{if(armed){stop(true);armed=false;controls();}else stop();});document.addEventListener('visibilitychange',()=>{if(document.hidden){if(armed)stop(true);armed=false;disableInputs();controls();}});window.addEventListener('pagehide',()=>{disableInputs();disconnectControl();closeMonitor?.();clearInterval(timer);clearInterval(guestTimer);twin?.dispose();});
-import('./twin-motion.js').then(m=>{twin=m.mountTwin($('scene'));$('fallback').hidden=true;}).catch(()=>{$('pose').textContent='Referencia estática · WebGL no disponible';});init();
+
+const notice = message => { $('notice').textContent = message; };
+const resources = mountResources({ selected: () => selected, user: () => user, refresh: loadUnits });
+
+function rows(target, items, fields) {
+  $(target).replaceChildren(...items.map(item => {
+    const row = document.createElement('tr');
+    for (const key of fields) {
+      const cell = row.insertCell();
+      cell.textContent = item[key] ?? '—';
+    }
+    return row;
+  }));
+}
+
+function eligible() {
+  return sameOrigin && serverAllowsReal && selected && user?.rol === 'USUARIO' &&
+    user.control_habilitado === true && user.unidades_control?.some(id => Number(id) === Number(selected.id_vehiculo));
+}
+
+function ready() {
+  return eligible() && deviceReady && channel?.isReady() && commands.has(9) && !document.hidden;
+}
+
+function refreshControls() {
+  $('mode').querySelector('[value=real]').disabled = !eligible();
+  $('arm').hidden = mode !== 'real' || !eligible();
+  $('arm').disabled = transition || (!armed && !ready()) || Boolean(stopOrder);
+  $('arm').textContent = armed ? 'Deshabilitar órdenes reales' : 'Habilitar órdenes reales';
+  $('mode-label').textContent = mode === 'demo' ? 'DEMO local' : armed ? 'REAL · habilitado' : 'REAL · desarmado';
+  $('local-log-area').hidden = mode !== 'demo' || !localLog.length;
+  $('stop').disabled = !selected;
+}
+
+function disarm() {
+  armed = false;
+  const unlock = releaseLock;
+  releaseLock = undefined;
+  if (unlock) {
+    if (stopOrder) void stopOrder.finally(unlock);
+    else unlock();
+  }
+  refreshControls();
+}
+
+async function health() {
+  try {
+    const report = await api.health();
+    update({
+      api: report.api === 'disponible' ? 'Disponible' : 'Sin verificar',
+      rds: report.rds === 'conectado' ? 'Conectado' : 'Sin verificar',
+    });
+  } catch {
+    update({ api: 'No disponible', rds: 'Sin verificar' });
+  }
+}
+
+async function refreshMonitor(generation = epoch) {
+  if (generation !== epoch || guest || !selected) return;
+  if (refreshing === generation) {
+    refreshQueued = true;
+    return;
+  }
+  refreshing = generation;
+  const id = selected.id_vehiculo;
+  try {
+    const [state, history] = await Promise.all([api.state(id), api.history(id)]);
+    if (generation !== epoch) return;
+    deviceReady = Number(state.conectado) === 1;
+    if (!deviceReady && armed) emergencyStop();
+    $('connected').textContent = deviceReady ? 'Conectado según backend' : 'Desconectado según backend';
+    $('updated').textContent = state.fecha_actualizacion || 'Fecha sin reportar';
+    rows('history', history.slice(0, 10), ['codigo', 'comando', 'fecha_hora', 'origen']);
+    $('empty').textContent = history.length ? '' : 'Sin movimientos registrados';
+    const acknowledgments = history
+      .filter(item => item.origen === 'ESP8266_ACK' && Number.isSafeInteger(Number(item.id_historial)))
+      .sort((a, b) => Number(a.id_historial) - Number(b.id_historial));
+    const latest = acknowledgments.at(-1);
+    if (latest) {
+      update({ confirmed: latest.comando ?? labels[latest.codigo] });
+      const id = Number(latest.id_historial);
+      if (historicId !== null && id > historicId && mode === 'real' && Number(latest.codigo) <= 9) {
+        $('reported').textContent = (latest.comando ?? labels[latest.codigo]) + ' · ESP8266_ACK';
+        twin?.move(Number(latest.codigo), Number(latest.codigo) === 9 ? 0 : 200);
+      }
+      historicId = Math.max(historicId ?? 0, id);
+    } else if (historicId === null) {
+      historicId = 0;
+    }
+    refreshControls();
+  } catch (error) {
+    if (generation !== epoch) return;
+    deviceReady = false;
+    if (armed) emergencyStop();
+    $('connected').textContent = 'Sin verificar';
+    $('empty').textContent = error.message;
+    if ([401, 403].includes(error.status)) {
+      rows('history', [], []);
+      update({ confirmed: '—' });
+      closeMonitor?.();
+      clearInterval(monitorTimer);
+    }
+    refreshControls();
+  } finally {
+    if (refreshing === generation) refreshing = undefined;
+    if (generation === epoch && refreshQueued) {
+      refreshQueued = false;
+      void refreshMonitor(generation);
+    }
+  }
+}
+
+function monitor(generation) {
+  if (generation !== epoch || !selected || guest || !sameOrigin) return;
+  let delay = 1000;
+  const connect = () => {
+    closeMonitor = monitorChannel(selected.id_vehiculo, event => {
+      if (generation !== epoch) return;
+      if (event.tipo === 'conexion' || event.tipo === 'historial_actualizado') void refreshMonitor(generation);
+      if (event.tipo === 'latido') update({ wss: 'Conectado' });
+    }, state => {
+      if (generation !== epoch) return;
+      update({ wss: state });
+      if (state === 'Conectado') delay = 1000;
+      if (state === 'Desconectado') {
+        reconnectTimer = setTimeout(connect, delay);
+        delay = Math.min(delay * 2, 15000);
+      }
+    });
+  };
+  connect();
+}
+
+function closeControl() {
+  connectionEpoch += 1;
+  disarm();
+  channel?.close();
+  channel = undefined;
+  commands = new Map();
+}
+
+async function connectControl() {
+  if (mode !== 'real' || !eligible()) return;
+  const current = ++connectionEpoch;
+  const id = selected.id_vehiculo;
+  try {
+    const rest = await api.commands(id);
+    if (current !== connectionEpoch) return;
+    const socket = controlChannel(id, status => {
+      if (channel !== socket) return;
+      update({ result: status });
+      if (status !== 'Conectado') {
+        disarm();
+        return;
+      }
+      socket.catalog().then(result => {
+        if (channel !== socket) return;
+        const remoteIds = new Set(result.comandos.map(item => Number(item.id_comando)));
+        commands = new Map(rest.filter(item => Boolean(Number(item.activo)) && remoteIds.has(Number(item.id_comando)))
+          .map(item => [Number(item.codigo), Number(item.id_comando)]));
+        update({ result: 'Catálogo WSS · ' + commands.size + ' comandos' });
+        refreshControls();
+      }).catch(error => update({ result: error.message }));
+    });
+    channel = socket;
+  } catch (error) {
+    update({ result: error.message });
+  }
+}
+
+async function sendPhysical(code, socket, commandId, csrf) {
+  const current = connectionEpoch;
+  const report = text => { if (current === connectionEpoch && socket === channel) update({ result: text }); };
+  report('Solicitud WSS · ' + labels[code]);
+  try {
+    let result = await socket.order(commandId, csrf);
+    const id = result.id;
+    report(result.estado ?? 'Respuesta WSS recibida');
+    for (let attempt = 0; id && ['ACEPTADO', 'ENVIADO'].includes(result.estado) && attempt < 15; attempt++) {
+      await pause(220);
+      if (current !== connectionEpoch || (code !== 9 && stopOrder)) return false;
+      result = await socket.status(id);
+      report(result.estado);
+    }
+    if (result.estado === 'CONFIRMADO' && result.confirmado === true) {
+      if (current === connectionEpoch) void refreshMonitor();
+      return true;
+    }
+    report('Sin confirmación del dispositivo · ' + (result.estado ?? 'sin estado'));
+  } catch (error) {
+    report(error.message);
+  }
+  return false;
+}
+
+function issueStop() {
+  if (stopOrder) return stopOrder;
+  if (!armed || !channel?.isReady() || !commands.has(9)) return Promise.resolve(false);
+  update({ requested: labels[9] });
+  stopOrder = sendPhysical(9, channel, commands.get(9), user.csrf).finally(() => {
+    stopOrder = undefined;
+    refreshControls();
+  });
+  return stopOrder;
+}
+
+function stopLocal() {
+  clearInterval(heldMotion);
+  heldMotion = undefined;
+  twin?.stop();
+}
+
+function recordDemo(code, options = {}) {
+  const duration = Math.max(120, Math.min(2500, options.duration ?? 420));
+  update({ requested: labels[code], result: 'Evento de simulación local' });
+  $('reported').textContent = labels[code] + ' · DEMO';
+  twin?.move(code, duration, options.speed);
+  if (options.hold && code <= 4) {
+    heldMotion = setInterval(() => {
+      if (!demoAllowed(code)) return stopLocal();
+      twin?.move(code, duration, options.speed);
+    }, duration - 35);
+  }
+  localLog = [{ comando: labels[code], hora: new Date().toLocaleTimeString('es-MX'), origen: method }, ...localLog].slice(0, 10);
+  rows('local-log', localLog, ['comando', 'hora', 'origen']);
+  refreshControls();
+}
+
+function demoAllowed(code) {
+  return mode === 'demo' && Boolean(selected) && (!guest || (Date.now() < guestEnd && guestCodes.has(code)));
+}
+
+function requestStop(log = true) {
+  stopLocal();
+  if (mode === 'real') return issueStop();
+  if (log && demoAllowed(9) && telemetry.requested !== labels[9]) recordDemo(9);
+  return Promise.resolve(true);
+}
+
+function emergencyStop() {
+  const result = requestStop(false);
+  disarm();
+  return result;
+}
+
+function dispatch(origin, key, options) {
+  if (origin !== method || transition || document.hidden) return false;
+  const code = commandKeys[origin][key];
+  if (!code) return false;
+  if (code === 9) {
+    if (mode === 'demo' && !demoAllowed(code)) return false;
+    void requestStop();
+    return true;
+  }
+  stopLocal();
+  if (demoAllowed(code)) {
+    recordDemo(code, options);
+    return true;
+  }
+  if (mode === 'demo') {
+    update({ result: 'Esta orden no está disponible en la prueba de invitado.' });
+    return false;
+  }
+  if (code > 9) {
+    update({ result: 'Movimiento disponible en DEMO.' });
+    return false;
+  }
+  if (!armed || !ready() || !commands.has(code) || activeOrder || stopOrder || performance.now() - lastSend < 350) {
+    update({ result: 'Orden bloqueada. Verifica la habilitación y el catálogo.' });
+    return false;
+  }
+  lastSend = performance.now();
+  update({ requested: labels[code] });
+  const connection = connectionEpoch;
+  activeOrder = sendPhysical(code, channel, commands.get(code), user.csrf).then(confirmed => {
+    if (!confirmed && connection === connectionEpoch && armed) void emergencyStop();
+  }).finally(() => { activeOrder = undefined; });
+  return true;
+}
+
+function createBridge(name) {
+  return {
+    active: () => method === name && !transition,
+    demo: () => demoAllowed(9),
+    dispatch: (key, options) => dispatch(name, key, options),
+    stop: () => { if (method === name && !transition) void requestStop(); },
+    resetView: () => twin?.resetView(),
+    status: () => ({ ...telemetry }),
+    settings: () => $('context').scrollIntoView({ block: 'start' }),
+  };
+}
+
+async function showMethod(next) {
+  if (method !== next) {
+    transition = true;
+    void emergencyStop();
+    mounted.get(method)?.deactivate();
+    transition = false;
+  }
+  method = next;
+  telemetry.method = next;
+  $('practice-error').hidden = true;
+  for (const tab of document.querySelectorAll('[data-method]')) {
+    const active = tab.dataset.method === next;
+    tab.setAttribute('aria-pressed', String(active));
+    $('panel-' + tab.dataset.method).hidden = !active;
+  }
+  const panel = $('panel-' + next);
+  if (!mounted.has(next) && !panel.dataset.loading) {
+    panel.dataset.loading = 'true';
+    try {
+      const app = await mountPractice(next, panel, createBridge(next));
+      mounted.set(next, app);
+    } catch (error) {
+      console.error(error);
+      if (method === next) {
+        $('practice-error').textContent = 'El panel no pudo cargarse: ' + error.message;
+        $('practice-error').hidden = false;
+      }
+    } finally {
+      delete panel.dataset.loading;
+    }
+  }
+  update({});
+}
+
+async function selectUnit(unit) {
+  const previous = ++epoch;
+  transition = true;
+  await emergencyStop();
+  if (previous !== epoch) return;
+  mounted.get(method)?.deactivate();
+  closeControl();
+  closeMonitor?.();
+  clearInterval(monitorTimer);
+  clearTimeout(reconnectTimer);
+  selected = unit;
+  historicId = null;
+  localLog = [];
+  deviceReady = false;
+  refreshQueued = false;
+  mode = $('mode').value = 'demo';
+  update({ mode, unit: unit?.nombre ?? '—', requested: '—', confirmed: '—', result: '—',
+    wss: guest ? 'DEMO local' : sameOrigin ? 'Conectando' : 'Disponible desde el servidor operativo' });
+  $('connected').textContent = guest ? 'Simulación' : 'Sin verificar';
+  $('updated').textContent = 'Sin consulta';
+  $('reported').textContent = '—';
+  $('empty').textContent = guest ? 'Sin historial físico en la exhibición' : 'Sin registros consultados';
+  rows('history', [], []);
+  rows('local-log', [], []);
+  twin?.resetPose();
+  transition = false;
+  refreshControls();
+  if (unit && !guest) {
+    void refreshMonitor();
+    monitor(epoch);
+    monitorTimer = setInterval(() => { void refreshMonitor(); void health(); }, 12000);
+    void resources.demos();
+  }
+}
+
+async function loadUnits() {
+  const data = await api.vehicles();
+  const id = selected?.id_vehiculo;
+  putUnits(data);
+  if (user.rol === 'ADMINISTRADOR') rows('inventory', data, ['id_vehiculo', 'nombre', 'modelo', 'microcontrolador']);
+  const unit = data.find(item => item.id_vehiculo === id) ?? data[0];
+  if (unit) $('unit').value = unit.id_vehiculo;
+  await selectUnit(unit);
+}
+
+let units = [];
+function putUnits(data) {
+  units = data;
+  $('unit').replaceChildren(...data.map(unit => new Option(unit.nombre, unit.id_vehiculo)));
+  $('unit').disabled = !data.length;
+  $('mode').disabled = !data.length || guest;
+}
+
+async function init() {
+  void showMethod('manual');
+  void health();
+  if (guest) {
+    $('identity').textContent = 'INVITADO · exhibición virtual';
+    $('catalog-area').hidden = false;
+    guestEnd = Date.now() + 120000;
+    const catalog = await api.catalog().catch(() => null);
+    const exhibition = catalog?.exhibicion?.length ? catalog.exhibicion : [{ id_vehiculo: 'local', nombre: 'Excavadora virtual 970 TOP' }];
+    $('catalog').replaceChildren(...(catalog?.modelos ?? []).map(model => {
+      const article = document.createElement('article');
+      const title = document.createElement('h3');
+      const description = document.createElement('p');
+      title.textContent = model.nombre;
+      description.textContent = model.descripcion ?? '';
+      article.append(title, description);
+      return article;
+    }));
+    if (!catalog) $('catalog').textContent = 'Catálogo temporalmente no disponible.';
+    putUnits(exhibition);
+    await selectUnit(exhibition[0]);
+    notice('Exhibición virtual · 2 minutos de prueba');
+    guestTimer = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((guestEnd - Date.now()) / 1000));
+      $('clock').textContent = 'DEMO local · ' + remaining + ' s';
+      if (remaining) return;
+      stopLocal();
+      mounted.get(method)?.deactivate();
+      clearInterval(guestTimer);
+      notice('La prueba local ha finalizado.');
+    }, 1000);
+    return;
+  }
+  try {
+    user = await api.me();
+    if (!['ADMINISTRADOR', 'USUARIO'].includes(user.rol)) throw new Error('Rol sin acceso al tablero.');
+    $('identity').textContent = user.nombre + ' · ' + user.rol;
+    $('logout').hidden = false;
+    $('admin').hidden = user.rol !== 'ADMINISTRADOR';
+    $('demos-area').hidden = false;
+    $('demos-title').textContent = user.rol === 'ADMINISTRADOR' ? 'Demostraciones comerciales' : 'Mis demostraciones';
+    const configuration = await api.mode().catch(() => null);
+    serverAllowsReal = configuration?.modo === 'REAL';
+    await loadUnits();
+    notice(eligible() ? 'Selecciona REAL para consultar el catálogo de control.' :
+      'Simulación local disponible para las unidades de tu cuenta.');
+  } catch (error) {
+    if (error.status === 401) return location.replace('./index.html');
+    notice(error.message);
+    $('identity').textContent = 'Sesión no disponible';
+  }
+}
+
+for (const tab of document.querySelectorAll('[data-method]')) {
+  tab.onclick = () => { void showMethod(tab.dataset.method); };
+}
+$('unit').onchange = () => { void selectUnit(units.find(unit => String(unit.id_vehiculo) === $('unit').value)); };
+$('mode').onchange = async () => {
+  const next = $('mode').value;
+  transition = true;
+  await emergencyStop();
+  mounted.get(method)?.deactivate();
+  closeControl();
+  mode = eligible() && next === 'real' ? 'real' : 'demo';
+  $('mode').value = mode;
+  transition = false;
+  update({ mode, requested: '—', result: '—' });
+  twin?.resetPose();
+  refreshControls();
+  void connectControl();
+};
+$('arm').onclick = () => {
+  if (armed) return void emergencyStop();
+  if (!ready()) return;
+  if (!navigator.locks) {
+    notice('El navegador no permite reservar el control de esta unidad.');
+    return;
+  }
+  const id = selected.id_vehiculo;
+  const current = connectionEpoch;
+  void navigator.locks.request('vehiculo-iot-control-' + id, { ifAvailable: true }, lock => {
+    if (!lock) return notice('Otra pestaña tiene el control de esta unidad.');
+    if (current !== connectionEpoch || !ready() || armed || transition) return;
+    return new Promise(resolve => {
+      releaseLock = resolve;
+      armed = true;
+      refreshControls();
+    });
+  });
+};
+$('stop').onclick = () => {
+  void requestStop();
+  mounted.get(method)?.deactivate();
+  disarm();
+};
+$('reset-pose').onclick = () => twin?.resetView();
+$('logout').onclick = async () => {
+  transition = true;
+  await emergencyStop();
+  mounted.get(method)?.deactivate();
+  closeControl();
+  try {
+    await api.logout();
+    location.assign('./index.html');
+  } catch (error) {
+    transition = false;
+    notice(error.message);
+  }
+};
+
+function suspend() {
+  void emergencyStop();
+  transition = true;
+  mounted.get(method)?.deactivate();
+  transition = false;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
+window.addEventListener('blur', () => {
+  if (armed || heldMotion) suspend();
+});
+window.addEventListener('offline', suspend);
+window.addEventListener('pagehide', event => {
+  suspend();
+  if (event.persisted) return;
+  clearTimeout(reconnectTimer);
+  clearInterval(monitorTimer);
+  clearInterval(guestTimer);
+  closeMonitor?.();
+  twin?.dispose();
+});
+
+import('./twin-motion.js').then(module => {
+  twin = module.mountTwin($('scene'));
+  $('fallback').hidden = true;
+}).catch(error => {
+  console.error(error);
+  $('pose').textContent = 'Referencia estática · WebGL no disponible';
+});
+void init();

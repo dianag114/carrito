@@ -5,7 +5,7 @@ export function createTwinModel(){
  const root=new THREE.Group();root.name='excavator_970_top';
  const group=(parent,name,x=0,y=0,z=0)=>{const g=new THREE.Group();g.name=name;g.position.set(x,y,z);parent.add(g);return g;};
  const mat=(color,metalness=0.15)=>new THREE.MeshStandardMaterial({color,metalness,roughness:.5});
- const yellow=mat(p.body),grey=mat(p.chassis,.5),black=mat(p.track),white=mat(p.cab),glass=mat(p.glass,.35),silver=mat(p.bucket,.75);
+ const yellow=mat(p.body),orange=mat(0xf68a13),grey=mat(p.chassis,.5),black=mat(p.track),white=mat(p.cab),glass=mat(p.glass,.35),silver=mat(p.bucket,.75);
  const mesh=(parent,geometry,material,x=0,y=0,z=0)=>{const m=new THREE.Mesh(geometry,material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;};
  const box=(g,w,h,l,m,x=0,y=0,z=0)=>mesh(g,new THREE.BoxGeometry(w,h,l),m,x,y,z);
  const pin=(g,r,w,x,y,z)=>{const m=mesh(g,new THREE.CylinderGeometry(r,r,w,20),silver,x,y,z);m.rotation.x=Math.PI/2;return m;};
@@ -25,12 +25,13 @@ export function createTwinModel(){
  mesh(turret,new THREE.CylinderGeometry(.012,.012,.004,32),grey);
  box(turret,d.bodyLength,.004,.036,grey,0,.004,0);
  box(turret,.034,.019,.034,yellow,-.0105,.015,0);
+ box(turret,.030,.003,.0342,orange,-.012,.022,0);
  box(turret,.019,.004,.022,black,-.016,.026,0);
  for(let i=0;i<7;i++)box(turret,.001,.0006,.014,grey,-.024+i*.0025,.0283,0);
  box(turret,.019,.025,.014,white,.013,.0185,-.010);
  for(const z of [-.0172,-.0028])box(turret,.013,.014,.0005,glass,.014,.022,z);
  box(turret,.0005,.016,.010,glass,.0227,.022,-.010);
- box(turret,.020,.001,.015,black,.013,.0305,-.010);
+ box(turret,.020,.001,.015,white,.013,d.cabRoofHeight-.019-.0005,-.010);
  for(let i=0;i<5;i++)box(turret,.001,.021,.001,grey,.0235,.019,-.016+i*.003);
  function label(text,w,h,x,y,z,rotation=0){const c=document.createElement('canvas');c.width=256;c.height=128;const ctx=c.getContext('2d');ctx.clearRect(0,0,256,128);ctx.fillStyle='#222';ctx.font='bold 70px sans-serif';ctx.textAlign='center';ctx.fillText(text,128,82);const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;const m=mesh(turret,new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tex,transparent:true}),x,y,z);m.rotation.y=rotation;}
  label('970 TOP',.020,.009,-.010,.017,.0171);label('970 TOP',.020,.009,-.010,.017,-.0171,Math.PI);

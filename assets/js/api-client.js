@@ -1,7 +1,8 @@
 import {API_BASE,endpoints} from './config.js';
 export async function request(path,{method='GET',body,signal,csrf}={}){
- const url=new URL(path,API_BASE);
- if(url.origin!==API_BASE)throw new Error('Origen inválido');
+ const upstream = location.origin === API_BASE;
+ const url=new URL(!upstream && path === endpoints.health ? '/backend-health' : path, location.origin);
+ if(url.origin!==location.origin)throw new Error('Origen inválido');
  const headers={Accept:'application/json'};
  if(body!==undefined)headers['Content-Type']='application/json';
  // El CSRF de órdenes físicas se transmite en el mensaje WSS, no se inventan encabezados REST.
