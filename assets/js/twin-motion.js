@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { createTwinModel } from './twin-model.js';
 
 const rate = { travel: .035, yaw: 1.4, boom: .75, bucket: 1.1, turret: 1.8 };
-const targetHeight = .044;
+const targetHeight = .040;
 
 export function mountTwin(host) {
   const { root, turret, boom, stick, bucket } = createTwinModel();
@@ -49,7 +49,7 @@ export function mountTwin(host) {
     updateTarget();
     orbit.target.copy(target);
     const vertical = .145 / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-    const distance = Math.max(.147, vertical * .62, .152 / Math.max(aspect, .52));
+    const distance = Math.max(.195, vertical * .75, .164 / Math.max(aspect, .52));
     camera.position.copy(target).addScaledVector(offset, distance);
     orbit.update();
   }

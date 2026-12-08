@@ -29,6 +29,7 @@ let lastSend = -Infinity;
 let releaseLock;
 let heldMotion;
 let physicalDeadline;
+let physicalNeedsStop = false;
 let transition = false;
 
 const telemetry = {
@@ -181,6 +182,7 @@ function monitor(generation) {
 function closeControl() {
   connectionEpoch += 1;
   clearTimeout(physicalDeadline);
+  physicalNeedsStop = false;
   disarm();
   channel?.close();
   channel = undefined;
@@ -243,12 +245,17 @@ async function sendPhysical(code, socket, commandId, csrf) {
   return false;
 }
 
-function issueStop() {
+function issueStop(force = false) {
   clearTimeout(physicalDeadline);
   if (stopOrder) return stopOrder;
-  if (!armed || !channel?.isReady() || !commands.has(9)) return Promise.resolve(false);
+  if ((!physicalNeedsStop && !force) || !armed || !channel?.isReady() || !commands.has(9)) return Promise.resolve(false);
   update({ requested: labels[9] });
-  stopOrder = sendPhysical(9, channel, commands.get(9), user.csrf).finally(() => {
+  const connection = connectionEpoch;
+  physicalNeedsStop = false;
+  stopOrder = sendPhysical(9, channel, commands.get(9), user.csrf).then(confirmed => {
+    if (!confirmed && connection === connectionEpoch) physicalNeedsStop = true;
+    return confirmed;
+  }).finally(() => {
     stopOrder = undefined;
     refreshControls();
   });
@@ -283,7 +290,7 @@ function demoAllowed(code) {
 
 function requestStop(log = true) {
   stopLocal();
-  if (mode === 'real') return issueStop();
+  if (mode === 'real') return issueStop(log);
   if (log && demoAllowed(9) && telemetry.requested !== labels[9]) recordDemo(9);
   return Promise.resolve(true);
 }
@@ -321,6 +328,7 @@ function dispatch(origin, key, options) {
     return false;
   }
   lastSend = performance.now();
+  physicalNeedsStop = true;
   update({ requested: labels[code] });
   const connection = connectionEpoch;
   clearTimeout(physicalDeadline);
