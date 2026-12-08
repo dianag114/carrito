@@ -13,7 +13,6 @@ import { practiceDOM } from '../../../assets/js/practice-dom.js';
 export function mount(root = globalThis.document, bridge = null) {
 const { document, window, icons } = practiceDOM(root, bridge);
 let control;
-let session;
 const element = (id) => document.getElementById(id);
 const show = (id, text) => { element(id).textContent = text; };
 const dialog = element('settings-dialog');
@@ -45,20 +44,26 @@ function populateOptions(select, options, fallback) {
 function renderControls() {
   const demo = controller.isDemoRunning();
   const motorDisabled = demo || !accessories.power || readOnly;
+  const sequenceAvailable = availableSequence();
   for (const [command, button] of buttons) {
     button.disabled = readOnly || (command === 'power' ? false : motorDisabled);
+    if (!bridge || button.disabled) continue;
+    if (command === 'demo') button.disabled = !sequenceAvailable;
+    else if (['speed', 'light', 'music'].includes(command)) button.disabled = !bridge.demo();
+    else if (command !== 'power') button.disabled = !bridge.canPropose(command);
   }
   for (const command of ['power', 'light', 'music']) {
     buttons.get(command).setAttribute('aria-pressed', String(accessories[command]));
   }
   buttons.get('power').lastElementChild.textContent = accessories.power ? 'Encendido' : 'Apagado';
   buttons.get('speed').lastElementChild.textContent = `Velocidad ${accessories.speed * 100}%`;
-  element('start-demo').disabled = motorDisabled;
+  element('start-demo').disabled = motorDisabled || !sequenceAvailable;
   element('demo-list').disabled = demo || readOnly;
   element('cancel-demo').disabled = !demo || readOnly;
   element('stop').disabled = readOnly;
   element('reset-sim').disabled = readOnly;
-  joystick.enable(!motorDisabled);
+  const availableDirections = !bridge || groups['motion-buttons'].some(command => bridge.canPropose(command));
+  joystick.enable(!motorDisabled && availableDirections);
 }
 
 function noteCommand(command) {
@@ -95,7 +100,8 @@ function apply(command, options) {
     if (bridge) return bridge.dispatch(command, { ...options, speed: accessories.speed });
     simulator.run(command, { ...options, speed: accessories.speed });
   }
-  simulator.setAccessories(accessories);
+  if (bridge) bridge.setLights(accessories.power && accessories.light);
+  else simulator.setAccessories(accessories);
   return true;
 }
 
@@ -127,9 +133,15 @@ function stopLocal() {
   bridge?.stop();
 }
 
-function startDemo() {
-  if (readOnly || !accessories.power || (bridge && !bridge.demo())) return;
+function availableSequence() {
   const sequence = sequences.find(({ id }) => id === element('demo-list').value);
+  if (!sequence || (bridge && (!bridge.demo() || !sequence.steps.every(([command]) => bridge.canPropose(command))))) return null;
+  return sequence;
+}
+
+function startDemo() {
+  if (readOnly || !accessories.power) return;
+  const sequence = availableSequence();
   if (!sequence) return;
   joystick.reset(false);
   show('stick-state', 'Neutral');
@@ -251,6 +263,7 @@ async function loadVehicle() {
 
 element('settings-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (bridge) return;
   try {
     api = createApiClient(element('api-url').value, element('token').value.trim());
   } catch (error) {
@@ -291,6 +304,7 @@ element('settings-form').addEventListener('submit', async (event) => {
 });
 
 element('connect-ws').addEventListener('click', () => {
+  if (bridge) return;
   const id = element('vehicle-select').value;
   if (!id) return;
   try {
@@ -306,7 +320,6 @@ element('connect-ws').addEventListener('click', () => {
     feedback('Escuchando los eventos del vehículo seleccionado.', false, 'remote-feedback');
     centralApi.me().then(user=>{
       if(!readOnly || element('vehicle-select').value!==id || !user.unidades_control?.includes(Number(id)))return;
-      session=user;
       control?.close();
       const channel=controlChannel(id, status=>{
         if(control!==channel)return;
@@ -349,6 +362,7 @@ dialog.addEventListener('close', () => { element('token').value = ''; });
 element('stop').addEventListener('click', stopLocal);
 element('cancel-demo').addEventListener('click', stopLocal);
 element('start-demo').addEventListener('click', startDemo);
+element('demo-list').addEventListener('change', renderControls);
 element('reset-sim').addEventListener('click', () => {
   stopLocal();
   simulator.reset();
@@ -400,9 +414,13 @@ return {
     stopLocal();
     music.stop();
     accessories.music = false;
+    accessories.light = false;
+    bridge?.setLights(false);
     renderControls();
   },
   update(status) {
+    element('mode').lastElementChild.textContent = status.mode === 'real' ? 'Control real' : 'Simulación local';
+    renderControls();
     show('vehicle', status.unit);
     show('api-state', status.api);
     show('db-state', status.rds);

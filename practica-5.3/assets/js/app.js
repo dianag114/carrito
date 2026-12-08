@@ -38,7 +38,18 @@ let testOnly = false;
 let expected;
 let received = [];
 
-function paint() { ui.setState(snapshot, { capturePending, remoteMode, testOnly, wakeEnabled }); }
+function paint() {
+  ui.setState(snapshot, { capturePending, remoteMode, testOnly, wakeEnabled, embeddedMode: bridge?.status().mode });
+}
+
+if (bridge) {
+  const unavailable = Array.from(el.provider.options, option => {
+    option.disabled = true;
+    option.textContent += ' · no disponible';
+    return option;
+  });
+  el.provider.replaceChildren(new Option('Intérprete local', 'local', true, true), ...unavailable);
+}
 
 const controller = new CommandController({
   notify(update) {
@@ -231,7 +242,7 @@ async function switchMode(mode, tokens = {}) {
       async send(proposal, { signal }) {
         signal.throwIfAborted();
         const started = performance.now();
-        const accepted = bridge.dispatch(proposal.codigo);
+        const accepted = bridge.dispatch(proposal.codigo, { duration: proposal.duracion_ms });
         if (!accepted) throw new Error(bridge.status().result);
         return { status: bridge.status().result, latency: Math.round(performance.now() - started) };
       },
@@ -321,8 +332,11 @@ async function startRecording() {
 }
 
 function propose(raw, entries) {
-  const available = bridge ? entries.filter(item => bridge.canPropose(item.code)) : entries;
-  const result = controller.propose(raw, available);
+  const available = bridge && !testOnly ? entries.filter(item => bridge.canPropose(item.code)) : entries;
+  const candidate = bridge && raw.valido && !available.some(item => item.code === raw.codigo)
+    ? { valido: false, transcripcion: raw.transcripcion, codigo: null, duracion_ms: 0 }
+    : raw;
+  const result = controller.propose(candidate, available);
   showProposal(result);
   ui.log(result.valido ? 'Propuesta: ' + result.codigo : 'La instrucción fue rechazada.', 'IA');
   return result;
@@ -507,7 +521,7 @@ el.provider.addEventListener('change', () => {
 el['text-form'].addEventListener('submit', event => {
   event.preventDefault();
   if ([State.RECORDING, State.INTERPRETING].includes(snapshot.state) || !controller.begin(State.INTERPRETING)) return;
-  testOnly = remoteMode;
+  testOnly = remoteMode || bridge?.status().mode === 'real';
   showError();
   const phrase = el['test-phrase'].value.trim();
   if (phrase) propose(interpretLocally(phrase), simulation);
@@ -515,6 +529,7 @@ el['text-form'].addEventListener('submit', event => {
 });
 el['clear-log'].addEventListener('click', () => el.log.replaceChildren());
 el['open-settings'].addEventListener('click', () => {
+  if (bridge) return bridge.settings();
   el['settings-form'].elements.mode.value = remoteMode ? 'remote' : 'local';
   el['remote-config'].hidden = !remoteMode;
   el['settings-status'].textContent = remoteProblems(remote);
@@ -528,7 +543,7 @@ el['settings-form'].addEventListener('change', event => {
 });
 el['settings-form'].addEventListener('submit', event => {
   event.preventDefault();
-  if (bridge) { el.settings.close(); bridge.settings(); return; }
+  if (bridge) return;
   const mode = new FormData(event.currentTarget).get('mode');
   const problem = mode === 'remote' && (remoteProblems(remote) || (!el['voice-token'].value.trim() && 'Ingresa el token del servicio de voz.'));
   if (problem) {
@@ -584,6 +599,8 @@ return {
     if (el.settings.open) el.settings.close();
   },
   update(status) {
+    paint();
+    el['mode-badge'].lastChild.textContent = status.mode === 'real' ? ' Control real' : ' Simulación local';
     ui.status('api', status.api, 'teal');
     ui.status('ws', status.wss, 'lime');
     ui.status('rds', status.rds, 'muted');

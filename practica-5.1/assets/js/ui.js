@@ -90,12 +90,14 @@ export function createUI(root = document) {
       get('calibration-status').textContent = message;
     },
 
-    setSimulation({ armed, ready }, message) {
-      get('mode-status').textContent = armed ? 'Simulación local · Armada' : 'Simulación local · Desarmada';
-      get('simulation-status').textContent = message;
+    setSimulation({ armed, ready, real = false }, message) {
+      get('mode-status').textContent = (real ? 'Control real' : 'Simulación local') + ' · ' +
+        (armed ? 'Gestos habilitados' : 'Gestos desarmados');
+      if (message) get('simulation-status').textContent = message;
       captureNeutralButton.disabled = !ready || armed;
       armButton.disabled = !ready;
-      armButton.textContent = armed ? 'Desarmar simulación' : 'Armar simulación';
+      armButton.textContent = real ? (armed ? 'Desarmar gestos' : 'Armar gestos') :
+        (armed ? 'Desarmar simulación' : 'Armar simulación');
     },
 
     setHands(hands) {

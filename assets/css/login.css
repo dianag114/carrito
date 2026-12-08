@@ -13,6 +13,7 @@
 .login-panel { margin-top: 50px; padding: clamp(22px, 3vw, 34px); }
 .login-panel h2 { font-size: clamp(1.6rem, 3vw, 2rem); font-weight: 750; }
 .login-form { display: grid; gap: 12px; }
+.login-form fieldset { display: contents; }
 .login-form label { font-size: .87rem; margin-top: 2px; }
 .login-form input { height: 50px; }
 .login-form .primary { background: #65299a; }

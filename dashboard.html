@@ -13,55 +13,66 @@
 <body>
   <header class="topbar">
     <a class="brand" href="./index.html">VEHÍCULO<span>.IOT</span></a>
+    <div class="topbar-unit"><label for="unit">Unidad seleccionada</label><select id="unit" disabled></select></div>
+    <div class="connectivity" aria-label="Conectividad">
+      <span>API <b id="api-status">—</b></span>
+      <span>RDS <b id="db-status">—</b></span>
+      <span>WSS <b id="socket">—</b></span>
+    </div>
     <span id="identity">Verificando acceso…</span>
-    <button id="logout" hidden>Cerrar sesión</button>
+    <button id="logout" type="button" hidden>Cerrar sesión</button>
   </header>
   <main class="workspace">
-    <section class="twin panel" aria-labelledby="twin-title">
-      <div class="twin-head">
-        <div><h1 id="twin-title">5.3 Gemelo digital</h1><small class="eyebrow">EXCAVADORA 970 TOP</small></div>
-        <span class="tag" id="pose">Pose estimada</span>
-      </div>
-      <div id="scene" class="scene">
-        <img id="fallback" src="./control-4.1/assets/images/excavadora.webp" alt="Referencia visual de la excavadora">
-        <div class="scene-label">MODELO ARTICULADO · ESCALA REAL</div>
-      </div>
-      <div class="twin-footer">
-        <span>Modo <strong id="mode-label">DEMO local</strong></span>
-        <span>Comando <strong id="reported">—</strong></span>
-        <span id="clock">Pose sin telemetría medida</span>
-        <button id="reset-pose">Restablecer vista</button>
-      </div>
-    </section>
-    <section id="context" class="panel context">
-      <div><label for="unit">Unidad seleccionada</label><select id="unit" disabled></select></div>
-      <div><label for="mode">Modo de operación</label><select id="mode" disabled>
-        <option value="demo">DEMO local</option>
-        <option value="real" disabled>Operación real</option>
-      </select></div>
-      <div class="operation-actions">
-        <button id="arm" type="button" hidden>Habilitar órdenes reales</button>
-        <button class="stop" id="stop" type="button">DETENER</button>
-      </div>
-      <p id="notice" role="status">Verificando permisos…</p>
-    </section>
+    <div class="method-tabs" role="group" aria-label="Método de control">
+      <button type="button" data-method="manual" aria-controls="panel-manual" aria-pressed="true"><i data-lucide="gamepad-2" aria-hidden="true"></i>Joystick</button>
+      <button type="button" data-method="vision" aria-controls="panel-vision" aria-pressed="false"><i data-lucide="hand" aria-hidden="true"></i>Gestos</button>
+      <button type="button" data-method="sensor" aria-controls="panel-sensor" aria-pressed="false"><i data-lucide="smartphone" aria-hidden="true"></i>Giroscopio</button>
+      <button type="button" data-method="voice" aria-controls="panel-voice" aria-pressed="false"><i data-lucide="mic" aria-hidden="true"></i>Voz</button>
+    </div>
     <div class="workgrid">
       <section id="control" aria-label="Métodos de control">
-        <div class="method-tabs" role="group" aria-label="Método de control">
-          <button data-method="manual" aria-pressed="true">Joystick</button>
-          <button data-method="vision" aria-pressed="false">Gestos</button>
-          <button data-method="sensor" aria-pressed="false">Giroscopio</button>
-          <button data-method="voice" aria-pressed="false">Voz</button>
-        </div>
+        <section id="context" class="panel context" aria-label="Operación">
+          <div><label for="mode">Modo de operación</label><select id="mode" disabled>
+            <option value="demo">DEMO local</option>
+            <option value="real" disabled>Operación real</option>
+          </select></div>
+          <div class="operation-actions">
+            <button id="arm" type="button" hidden>Habilitar órdenes reales</button>
+            <button class="stop" id="stop" type="button" disabled>DETENER</button>
+          </div>
+          <p id="notice" role="status"></p>
+        </section>
         <p id="practice-error" class="panel" role="alert" hidden></p>
         <div id="panel-manual" class="practice"></div>
         <div id="panel-vision" class="practice" hidden></div>
         <div id="panel-sensor" class="practice" hidden></div>
         <div id="panel-voice" class="practice" hidden></div>
       </section>
-      <section class="panel" id="monitor" aria-labelledby="monitor-title">
-        <small class="eyebrow">4.2 · MONITOREO</small>
-        <h2 id="monitor-title">Actividad y estado</h2>
+      <section class="twin panel" aria-labelledby="twin-title">
+        <div class="twin-head">
+          <div><h1 id="twin-title">5.3 Gemelo digital</h1><small class="eyebrow">EXCAVADORA 970 TOP</small></div>
+          <span class="tag" id="pose">Pose estimada</span>
+        </div>
+        <div id="scene" class="scene">
+          <img id="fallback" src="./control-4.1/assets/images/excavadora.webp" alt="Referencia visual de la excavadora">
+        </div>
+        <div class="twin-footer">
+          <span>Modo <strong id="mode-label">DEMO local</strong></span>
+          <span>Comando <strong id="reported">—</strong></span>
+          <span id="clock" hidden></span>
+          <button id="reset-pose" type="button">Restablecer vista</button>
+        </div>
+      </section>
+    </div>
+    <details class="panel" id="monitor">
+      <summary class="monitor-head">
+        <strong id="monitor-title">4.2 · Actividad e historial</strong>
+        <span>Último comando <b id="summary-requested">—</b></span>
+        <span>WSS <b id="summary-wss">—</b></span>
+        <span>Confirmación <b id="summary-confirmed">—</b></span>
+        <i data-lucide="chevron-down" class="monitor-chevron" aria-hidden="true"></i>
+      </summary>
+      <div class="monitor-body">
         <p id="monitored-unit" class="muted">—</p>
         <div class="monitor-stats">
           <div><small>Último comando solicitado</small><strong id="requested">—</strong></div>
@@ -69,27 +80,22 @@
           <div><small>Respuesta de control</small><strong id="control-wss">—</strong></div>
           <div><small>Dispositivo físico</small><strong id="connected">—</strong></div>
         </div>
-        <div class="connectivity">
-          <span>API <b id="api-status">—</b></span>
-          <span>RDS <b id="db-status">—</b></span>
-          <span>WSS <b id="socket">—</b></span>
-        </div>
-        <p class="muted" id="updated">Sin consulta</p>
+        <p class="muted">Actualización <time id="updated">—</time></p>
         <h3>Últimos 10 movimientos registrados</h3>
         <div class="table-wrap"><table>
-          <thead><tr><th>Código</th><th>Comando</th><th>Fecha</th><th>Origen</th></tr></thead>
+          <thead><tr><th scope="col">Código</th><th scope="col">Comando</th><th scope="col">Fecha y hora</th><th scope="col">Origen</th></tr></thead>
           <tbody id="history"></tbody>
         </table></div>
         <p id="empty" class="muted">Sin registros consultados</p>
         <div id="local-log-area" hidden>
           <h3>Actividad DEMO local</h3>
           <div class="table-wrap"><table>
-            <thead><tr><th>Comando</th><th>Hora</th><th>Método</th></tr></thead>
+            <thead><tr><th scope="col">Código</th><th scope="col">Comando</th><th scope="col">Fecha y hora</th><th scope="col">Método</th></tr></thead>
             <tbody id="local-log"></tbody>
           </table></div>
         </div>
-      </section>
-    </div>
+      </div>
+    </details>
     <section id="admin" class="panel" hidden>
       <small class="eyebrow">4.3 · ADMINISTRACIÓN</small>
       <h2>Gestión comercial</h2>

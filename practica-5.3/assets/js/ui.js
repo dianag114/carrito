@@ -17,7 +17,9 @@ export function createUI(document = globalThis.document, icons = () => window.lu
     }
   }
 
-  function setState(snapshot, { capturePending = false, remoteMode = false, testOnly = false, wakeEnabled = false } = {}) {
+  function setState(snapshot, {
+    capturePending = false, remoteMode = false, testOnly = false, wakeEnabled = false, embeddedMode,
+  } = {}) {
     const { state, armed, proposal, confirmable } = snapshot;
     const recording = state === 'GRABANDO';
     const interpreting = state === 'INTERPRETANDO';
@@ -41,8 +43,8 @@ export function createUI(document = globalThis.document, icons = () => window.lu
       DESARMADO: readyCaption, LISTO: readyCaption, GRABANDO: capturePending ? 'Esperando micrófono…' : 'Grabando…',
       INTERPRETANDO: 'Interpretando…', PROPUESTA: 'Instrucción interpretada', CONFIRMADO: 'Comando confirmado', ERROR: 'Sesión desarmada',
     }[state];
-    el['control-message'].lastChild.textContent = testOnly && remoteMode ? ' Texto de prueba local.' :
-      !remoteMode && wakeEnabled ? ' Ruki ejecuta por voz en el simulador.' :
+    el['control-message'].lastChild.textContent = testOnly ? ' La prueba de texto no envía órdenes.' :
+      !remoteMode && wakeEnabled && embeddedMode !== 'real' ? ' Ruki ejecuta por voz en el simulador.' :
         armed ? (proposal ? ' Confirma en un máximo de 20 s.' : ' Control habilitado.') : ' Activa el control para confirmar.';
   }
 

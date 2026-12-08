@@ -1,5 +1,6 @@
 export const API_BASE = 'https://vehiculoo-iot.duckdns.org';
 export const WS_BASE = 'wss://vehiculoo-iot.duckdns.org';
+export const REAL_DEVICE_VERIFIED = false;
 export const endpoints = Object.freeze({
  health:'/health', login:'/api/auth/login', me:'/api/me', logout:'/api/auth/logout',
  catalog:'/api/catalogo', vehicles:'/api/vehiculos', mode:'/api/control/modo',

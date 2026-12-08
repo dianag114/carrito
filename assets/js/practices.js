@@ -11,6 +11,13 @@ const simulator = {
   sensor: '.simulator',
 };
 
+const duplicateStatus = {
+  manual: '.status-strip',
+  vision: '.services, .hero-tags .purple, .send-setting',
+  sensor: '.system-strip > div:not(:first-child)',
+  voice: '.services, .hero-tags .hardware',
+};
+
 async function read(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error('No se pudo cargar ' + url.pathname);
@@ -24,7 +31,7 @@ function scopedCss(css, url) {
     .replace(/^html\s*\{[^}]*\}/gm, '')
     .replace(/^body(?=\s*\{)/gm, '.practice-page')
     .replace(/@media\s*(\(\s*(?:min|max)-width\s*:[^)]+\))/g, '@container $1')
-    .concat('\n:host { display:block; container-type:inline-size; } .practice-page { min-width:0; min-height:0; } [hidden] { display:none !important; }');
+    .concat('\n:host { display:block; container-type:inline-size; } .practice-page { min-width:0; min-height:0; } [id] { scroll-margin-top:var(--practice-scroll-offset, 0px); } [hidden] { display:none !important; }');
 }
 
 export async function mountPractice(method, element, bridge) {
@@ -54,6 +61,7 @@ export async function mountPractice(method, element, bridge) {
   page.dataset.bsTheme = 'dark';
   page.append(...source.body.childNodes);
   if (simulator[method]) page.querySelector(simulator[method]).hidden = true;
+  for (const status of page.querySelectorAll(duplicateStatus[method])) status.hidden = true;
   if (method === 'manual') {
     page.querySelector('#machine-title').textContent = 'Funciones del mando';
     page.querySelector('#machine-title + button').hidden = true;
@@ -61,7 +69,13 @@ export async function mountPractice(method, element, bridge) {
     style.textContent += '\n.joystick-panel { align-self:start; }';
     page.querySelector('#demo-context').textContent = 'Secuencias locales. Los giros programados, la torreta, la música y las luces son de simulación.';
   }
+  if (method === 'vision') {
+    const connection = page.querySelector('#connect-wss');
+    connection.textContent = 'Ver unidad y estado';
+    connection.disabled = false;
+  }
   if (method === 'sensor') {
+    style.textContent += '\n.system-strip { grid-template-columns: 1fr; }';
     const details = page.querySelector('.connection-details');
     details.querySelector('summary').textContent = 'Ver conexión compartida';
     for (const child of details.children) if (child.tagName !== 'SUMMARY') child.hidden = true;

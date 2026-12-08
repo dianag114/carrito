@@ -6,15 +6,17 @@ export function controlChannel(id, onStatus = ()=>{}) {
   const socket=new WebSocket(endpoints.control(id));
   const pending=new Map();
   let ready=false;
+  let closed=false;
+  const openingTimeout=setTimeout(()=>socket.close(),9000);
   const fail=()=>{ready=false;for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('WSS cerrado; resultado no confirmado'));}pending.clear();};
-  socket.addEventListener('open',()=>{ready=true;onStatus('Conectado');});
-  socket.addEventListener('close',()=>{fail();onStatus('Desconectado');});
-  socket.addEventListener('error',()=>onStatus('Error WSS'));
+  socket.addEventListener('open',()=>{clearTimeout(openingTimeout);if(!closed){ready=true;onStatus('Conectado');}});
+  socket.addEventListener('close',()=>{clearTimeout(openingTimeout);fail();if(!closed)onStatus('Desconectado');});
+  socket.addEventListener('error',()=>{if(!closed)onStatus('Error WSS');});
   socket.addEventListener('message',e=>{
     let data;try{data=JSON.parse(e.data);}catch{return;}
-    const p=pending.get(data.request_id);if(!p)return;
+    const p=pending.get(data?.request_id);if(!p)return;
     pending.delete(data.request_id);clearTimeout(p.timer);
-    if(data.tipo==='error')p.reject(new Error(data.detalle));else p.resolve(data);
+    if(data.tipo==='error')p.reject(new Error(data.detalle || 'Solicitud WSS rechazada'));else p.resolve(data);
   });
   function request(message){
     if(!ready || socket.readyState!==WebSocket.OPEN)return Promise.reject(new Error('WSS no disponible'));
@@ -27,17 +29,19 @@ export function controlChannel(id, onStatus = ()=>{}) {
   }
   return {catalog:()=>request({tipo:'catalogo'}),status:id=>request({tipo:'estado',id}),
     order:(command,csrf,key=crypto.randomUUID())=>request({tipo:'orden',id_comando:command,csrf,clave:key}),
-    close:()=>{fail();socket.close();},isReady:()=>ready};
+    close:()=>{closed=true;clearTimeout(openingTimeout);fail();socket.close();},isReady:()=>ready};
 }
 
 export function monitorChannel(id,onEvent,onStatus=()=>{}){
   if(location.origin!==API_BASE)throw new Error('Origen no autorizado');
   const socket=new WebSocket(endpoints.monitor(id));
-  socket.onopen=()=>onStatus('Conectado');
+  const openingTimeout=setTimeout(()=>socket.close(),9000);
+  socket.onopen=()=>{clearTimeout(openingTimeout);onStatus('Conectado');};
   socket.onmessage=e=>{try{const data=JSON.parse(e.data);if (data.id_vehiculo == null || Number(data.id_vehiculo) === Number(id)) onEvent(data);}catch{}};
   socket.onerror=()=>onStatus('Error WSS');
-  socket.onclose=()=>onStatus('Desconectado');
+  socket.onclose=()=>{clearTimeout(openingTimeout);onStatus('Desconectado');};
   return () => {
+    clearTimeout(openingTimeout);
     socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
     socket.close();
   };

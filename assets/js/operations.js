@@ -1,5 +1,5 @@
 import { api } from './api-client.js';
-import { API_BASE } from './config.js';
+import { API_BASE, REAL_DEVICE_VERIFIED } from './config.js';
 import { monitorChannel, controlChannel } from './ws-client.js';
 import { commandKeys, labels } from './command-catalog.js';
 import { mountPractice } from './practices.js';
@@ -24,7 +24,10 @@ let refreshing;
 let refreshQueued = false;
 let historicId = null;
 let localLog = [];
+let demoRun;
 let channel, commands = new Map(), activeOrder, stopOrder;
+let controlRetryTimer;
+let controlRetryAttempts = 0;
 let armed = false;
 let deviceReady = false;
 let serverAllowsReal = false;
@@ -50,12 +53,13 @@ const cells = {
 function update(values) {
   Object.assign(telemetry, values);
   for (const [key, id] of Object.entries(cells)) $(id).textContent = telemetry[key];
+  for (const key of ['requested', 'wss', 'confirmed']) $('summary-' + key).textContent = telemetry[key];
   mounted.get(method)?.update?.({ ...telemetry });
 }
 
 const notice = message => { $('notice').textContent = message; };
 const resources = mountResources({
-  selected: () => selected, user: () => user, refresh: loadUnits,
+  selected: () => selected, user: () => user, refresh: loadUnits, playDemo,
   onDenied(error, unit) {
     if (error.status === 401) expireSession();
     if (error.status === 403 && !lockedSession && unit === selected) void verifyAccess(true);
@@ -75,11 +79,13 @@ function rows(target, items, fields) {
 
 function eligible() {
   return !lockedSession && sameOrigin && serverAllowsReal && selected && user?.rol === 'USUARIO' &&
-    user.control_habilitado === true && user.unidades_control?.some(id => Number(id) === Number(selected.id_vehiculo));
+    user.control_habilitado === true && Array.isArray(user.unidades_control) &&
+    user.unidades_control.some(id => Number(id) === Number(selected.id_vehiculo));
 }
 
 function ready() {
-  return eligible() && deviceReady && channel?.isReady() && commands.has(9) && !document.hidden;
+  return REAL_DEVICE_VERIFIED && eligible() && deviceReady && channel?.isReady() && commands.has(9) &&
+    typeof user.csrf === 'string' && Boolean(user.csrf) && !document.hidden;
 }
 
 function refreshControls() {
@@ -90,9 +96,10 @@ function refreshControls() {
   $('arm').hidden = mode !== 'real' || !eligible();
   $('arm').disabled = transition || checkingAccess || (!armed && !ready()) || Boolean(stopOrder);
   $('arm').textContent = armed ? 'Deshabilitar órdenes reales' : 'Habilitar órdenes reales';
+  $('arm').dataset.armed = String(armed);
   $('mode-label').textContent = mode === 'demo' ? 'DEMO local' : armed ? 'REAL · habilitado' : 'REAL · desarmado';
-  $('local-log-area').hidden = mode !== 'demo' || !localLog.length;
-  $('stop').disabled = !selected || (guest && Date.now() >= guestEnd);
+  $('local-log-area').hidden = !localLog.length;
+  $('stop').disabled = !selected || (guest && Date.now() >= guestEnd) || (mode === 'real' && !armed);
 }
 
 function disarm() {
@@ -163,19 +170,25 @@ async function verifyAccess(checkUnits = false) {
     try {
       const profile = await api.me();
       if (lockedSession) return false;
-      if (profile.rol !== user.rol) {
+      if (profile.rol !== user.rol ||
+          (profile.id_usuario != null && user.id_usuario != null && profile.id_usuario !== user.id_usuario)) {
         expireSession();
         return false;
       }
-      if (selected && armed && (profile.control_habilitado !== true ||
-          !profile.unidades_control?.some(id => Number(id) === Number(selected.id_vehiculo)))) {
+      if (selected && mode === 'real' && (profile.control_habilitado !== true ||
+          !Array.isArray(profile.unidades_control) ||
+          !profile.unidades_control.some(id => Number(id) === Number(selected.id_vehiculo)))) {
         void emergencyStop();
+        deactivateMethod();
       }
       user = profile;
       return true;
     } catch (error) {
       if (error.status === 401 || error.status === 403) expireSession();
-      else if (armed) void emergencyStop();
+      else if (armed) {
+        void emergencyStop();
+        deactivateMethod();
+      }
       return false;
     }
   })().finally(() => {
@@ -297,6 +310,8 @@ function monitor(generation) {
 
 function closeControl() {
   connectionEpoch += 1;
+  clearTimeout(controlRetryTimer);
+  controlRetryAttempts = 0;
   clearTimeout(physicalDeadline);
   physicalNeedsStop = false;
   disarm();
@@ -306,34 +321,71 @@ function closeControl() {
 }
 
 async function connectControl() {
-  if (mode !== 'real' || !eligible()) return;
+  if (mode !== 'real' || !eligible() || channel) return;
   const current = ++connectionEpoch;
   const id = selected.id_vehiculo;
+  const retry = () => {
+    if (current !== connectionEpoch || controlRetryAttempts >= 5 || mode !== 'real' || !eligible()) return;
+    const delay = 1000 * 2 ** controlRetryAttempts++;
+    controlRetryTimer = setTimeout(() => {
+      if (current === connectionEpoch) void connectControl();
+    }, delay);
+  };
   try {
     const rest = await api.commands(id);
-    if (current !== connectionEpoch) return;
+    if (current !== connectionEpoch || !eligible()) return;
     const socket = controlChannel(id, status => {
       if (channel !== socket) return;
       update({ result: status });
       if (status !== 'Conectado') {
-        if (socket.isReady()) void emergencyStop();
-        else disarm();
+        if (status === 'Desconectado') {
+          channel = undefined;
+          commands = new Map();
+          clearTimeout(physicalDeadline);
+          disarm();
+          deactivateMethod();
+          retry();
+        } else if (armed) {
+          void emergencyStop();
+          deactivateMethod();
+        }
         return;
       }
       socket.catalog().then(result => {
         if (channel !== socket) return;
-        const remoteIds = new Set(result.comandos.map(item => Number(item.id_comando)));
-        commands = new Map(rest.filter(item => Boolean(Number(item.activo)) && remoteIds.has(Number(item.id_comando)))
-          .map(item => [Number(item.codigo), Number(item.id_comando)]));
-        update({ result: 'Catálogo WSS · ' + commands.size + ' comandos' });
+        if (!Array.isArray(result.comandos) || !Array.isArray(rest)) throw new Error('Catálogo de control no disponible.');
+        const remoteCatalog = result.comandos
+          .filter(item => item != null)
+          .map(item => ({ id: Number(item.id_comando), code: item.codigo == null ? null : Number(item.codigo) }));
+        const catalog = rest.filter(item => Number(item.activo) === 1)
+          .map(item => ({ code: Number(item.codigo), id: Number(item.id_comando) }))
+          .filter(item => Number.isInteger(item.code) && item.code >= 1 && item.code <= 9 &&
+            Number.isSafeInteger(item.id) && item.id > 0);
+        commands = new Map(catalog.filter(item => {
+          const matches = remoteCatalog.filter(entry => entry.id === item.id);
+          return matches.length === 1 && (matches[0].code === null || matches[0].code === item.code) &&
+            catalog.filter(entry => entry.code === item.code || entry.id === item.id).length === 1;
+        }).map(item => [item.code, item.id]));
+        controlRetryAttempts = 0;
+        update({ result: 'Catálogo WSS · ' + commands.size + ' comandos' +
+          (REAL_DEVICE_VERIFIED ? '' : ' · solo consulta') });
         refreshControls();
-      }).catch(error => update({ result: error.message }));
+      }).catch(error => {
+        if (channel !== socket) return;
+        channel = undefined;
+        commands = new Map();
+        socket.close();
+        update({ result: error.message });
+        refreshControls();
+        retry();
+      });
     });
     channel = socket;
   } catch (error) {
     if (current !== connectionEpoch) return;
     if (error.status === 401) expireSession();
     else if (error.status === 403) void verifyAccess(true);
+    else retry();
     update({ result: error.message });
   }
 }
@@ -387,13 +439,14 @@ function issueStop(force = false) {
 }
 
 function stopLocal() {
+  demoRun?.abort();
   clearInterval(heldMotion);
   heldMotion = undefined;
   twin?.stop();
 }
 
 function recordDemo(code, options = {}) {
-  const duration = Math.max(120, Math.min(2500, options.duration ?? 420));
+  const duration = options.saved ? options.duration : Math.max(120, Math.min(2500, options.duration ?? 420));
   update({ requested: labels[code], result: 'Evento de simulación local' });
   $('reported').textContent = labels[code] + ' · DEMO';
   twin?.move(code, duration, options.speed);
@@ -403,9 +456,40 @@ function recordDemo(code, options = {}) {
       twin?.move(code, duration, options.speed);
     }, duration - 35);
   }
-  localLog = [{ comando: labels[code], hora: new Date().toLocaleTimeString('es-MX'), origen: method }, ...localLog].slice(0, 10);
-  rows('local-log', localLog, ['comando', 'hora', 'origen']);
+  const methodName = document.querySelector('[data-method="' + method + '"]').textContent.trim();
+  localLog = [{
+    codigo: code, comando: labels[code], hora: new Date().toLocaleString('es-MX'),
+    origen: options.saved ? 'Demostración' : methodName,
+  }, ...localLog].slice(0, 10);
+  rows('local-log', localLog, ['codigo', 'comando', 'hora', 'origen']);
   refreshControls();
+}
+
+async function playDemo(steps) {
+  if (!demoAllowed(9) || guest || transition || document.hidden)
+    throw new Error('Selecciona el modo DEMO para reproducir la demostración.');
+  stopLocal();
+  deactivateMethod();
+  const run = new AbortController();
+  demoRun = run;
+  try {
+    for (const { code, duration, gap } of steps) {
+      if (run.signal.aborted) return false;
+      recordDemo(code, { duration, saved: true });
+      await new Promise(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          run.signal.removeEventListener('abort', finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, Math.min(duration + gap, 2147483647));
+        run.signal.addEventListener('abort', finish, { once: true });
+      });
+    }
+    return !run.signal.aborted;
+  } finally {
+    if (demoRun === run) demoRun = undefined;
+  }
 }
 
 function demoAllowed(code) {
@@ -484,6 +568,9 @@ function createBridge(name) {
       return mode === 'demo' ? demoAllowed(code) : code <= 9 && commands.has(code);
     },
     stop: log => { if (method === name && !transition && !switchingMethod && !lockedSession) void requestStop(log); },
+    setLights: enabled => {
+      if (name === 'manual' && (!enabled || (method === name && demoAllowed(9)))) twin?.setLights(enabled);
+    },
     resetView: () => twin?.resetView(),
     status: () => ({ ...telemetry }),
     settings: () => $('context').scrollIntoView({ block: 'start' }),
@@ -512,7 +599,7 @@ async function showMethod(next) {
     } catch (error) {
       console.error(error);
       if (method === next) {
-        $('practice-error').textContent = 'El panel no pudo cargarse: ' + error.message;
+        $('practice-error').textContent = 'No se pudo cargar el panel. Selecciona el método para volver a intentarlo.';
         $('practice-error').hidden = false;
       }
     } finally {
@@ -540,7 +627,7 @@ async function selectUnit(unit) {
   refreshQueued = false;
   mode = $('mode').value = 'demo';
   update({ mode, unit: unit?.nombre ?? '—', requested: '—', confirmed: '—', result: '—',
-    wss: guest ? 'DEMO local' : sameOrigin ? 'Conectando' : 'Disponible desde el servidor operativo' });
+    wss: guest ? 'Sólo simulación' : unit && sameOrigin ? 'Conectando' : 'Sin conexión' });
   $('connected').textContent = guest ? 'Simulación' : 'Sin verificar';
   $('updated').textContent = 'Sin consulta';
   $('reported').textContent = '—';
@@ -580,11 +667,16 @@ function putUnits(data) {
 }
 
 async function init() {
+  if (!guest && !sameOrigin) {
+    location.replace('./index.html');
+    return;
+  }
   void showMethod('manual');
   void health();
   if (guest) {
     $('identity').textContent = 'INVITADO · exhibición virtual';
     $('catalog-area').hidden = false;
+    $('clock').hidden = false;
     guestEnd = Date.now() + 120000;
     try {
       const saved = Number(sessionStorage.getItem('vehiculo-iot:guest-end'));
@@ -605,8 +697,7 @@ async function init() {
     if (!catalog) $('catalog').textContent = 'Catálogo temporalmente no disponible.';
     putUnits(exhibition);
     await selectUnit(exhibition[0]);
-    notice('Exhibición virtual · 2 minutos de prueba');
-    guestTimer = setInterval(() => {
+    const updateGuest = () => {
       const remaining = Math.max(0, Math.ceil((guestEnd - Date.now()) / 1000));
       $('clock').textContent = 'DEMO local · ' + remaining + ' s';
       if (remaining) return;
@@ -616,7 +707,9 @@ async function init() {
       refreshControls();
       clearInterval(guestTimer);
       notice('La prueba local ha finalizado.');
-    }, 1000);
+    };
+    guestTimer = setInterval(updateGuest, 1000);
+    updateGuest();
     return;
   }
   try {
@@ -630,8 +723,7 @@ async function init() {
     const configuration = await api.mode().catch(() => null);
     serverAllowsReal = configuration?.modo === 'REAL';
     await loadUnits();
-    notice(eligible() ? 'Selecciona REAL para consultar el catálogo de control.' :
-      'Simulación local disponible para las unidades de tu cuenta.');
+    notice(selected ? '' : 'Tu cuenta todavía no tiene unidades disponibles.');
   } catch (error) {
     if (error.status === 401) return location.replace('./index.html');
     notice(error.message);
@@ -656,6 +748,7 @@ $('mode').onchange = async () => {
   $('mode').value = mode;
   transition = false;
   update({ mode, requested: '—', result: '—' });
+  $('reported').textContent = '—';
   twin?.resetPose();
   refreshControls();
   void connectControl();
@@ -665,11 +758,25 @@ $('arm').onclick = async () => {
   if (!ready() || checkingAccess || transition) return;
   const current = connectionEpoch;
   if (!await verifyAccess() || current !== connectionEpoch || !ready() || transition) return;
+  const id = selected.id_vehiculo;
+  try {
+    const [configuration, state] = await Promise.all([api.mode(), api.state(id)]);
+    if (current !== connectionEpoch || transition) return;
+    serverAllowsReal = configuration?.modo === 'REAL';
+    deviceReady = Number(state?.conectado) === 1;
+    refreshControls();
+    if (!ready()) return;
+  } catch (error) {
+    if (current !== connectionEpoch) return;
+    if (error.status === 401) expireSession();
+    else if (error.status === 403) void verifyAccess(true);
+    else notice('No se pudo verificar el estado actual de la unidad.');
+    return;
+  }
   if (!navigator.locks) {
     notice('El navegador no permite reservar el control de esta unidad.');
     return;
   }
-  const id = selected.id_vehiculo;
   void navigator.locks.request('vehiculo-iot-control-' + id, { ifAvailable: true }, lock => {
     if (!lock) return notice('Otra pestaña tiene el control de esta unidad.');
     if (current !== connectionEpoch || !ready() || armed || transition) return;
@@ -721,7 +828,7 @@ document.addEventListener('visibilitychange', () => {
   else void verifyAccess().then(allowed => { if (allowed) void refreshMonitor(); });
 });
 window.addEventListener('blur', () => {
-  if (armed || heldMotion) suspend();
+  if (armed || heldMotion || demoRun) suspend();
 });
 window.addEventListener('offline', suspend);
 window.addEventListener('pagehide', event => {
@@ -740,3 +847,4 @@ import('./twin-motion.js').then(module => {
   $('pose').textContent = 'Referencia estática · WebGL no disponible';
 });
 void init();
+globalThis.lucide?.createIcons();

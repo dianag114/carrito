@@ -95,6 +95,7 @@ const control = new CommandController({
       write("control-hint", "DETENER · Control desarmado.");
     }
     if (bridge) {
+      if (input === "sim" && bridge.status().mode !== "demo") return;
       if (!bridge.dispatch(key, { duration: settings.pulse })) throw new Error(bridge.status().result);
       write("http", bridge.status().result);
       log(bridge.status().result + " · " + name(key));
@@ -323,7 +324,7 @@ for (const [key, movement, axis] of gestures) {
   trial.className = "button secondary";
   trial.append(icon(gestureIcons[key]), name(key));
   trial.onclick = () => {
-    if (input !== "sim" || mode !== "LOCAL" || !control.start()) return;
+    if (input !== "sim" || mode !== "LOCAL" || (bridge && !bridge.demo()) || !control.start()) return;
     simulationMove = key;
     pulse(key);
   };
@@ -351,7 +352,7 @@ byId("activate").onclick = async () => {
     write("sensor", error.message);
     byId("activate").disabled = false;
   } finally {
-    byId("simulate").disabled = false;
+    byId("simulate").disabled = bridge?.status().mode === "real";
   }
 };
 function deactivateSensors() {
@@ -392,6 +393,7 @@ byId("calibrate").onclick = () => {
   if (!latest(now) || !captureNeutral(now)) write("calibration", "Mantén quieto el teléfono para calibrar…");
 };
 byId("simulate").onclick = () => {
+  if (bridge && !bridge.demo()) return;
   if (mode !== "LOCAL") return log("Vuelve a modo local antes de simular.");
   if (input === "sim") {
     deactivateSensors();
@@ -479,6 +481,7 @@ function showCatalog(catalog) {
 
 form.onsubmit = async event => {
   event.preventDefault();
+  if (bridge) return;
   if (mode !== "LOCAL" || remoteConnection || control.pending) return;
   release("Verificando servidor");
   const id = ++session;
@@ -613,6 +616,7 @@ function startSocket(connection) {
 }
 
 connect.onclick = () => {
+  if (bridge) return;
   if (!api || remoteConnection || mode !== "LOCAL" || control.pending) return;
   if (!byId("hardware-off").checked) return log("Confirma que el vehículo físico está desconectado.");
   const codes = Object.fromEntries(movementKeys.map(key => [key, Number(byId("command-" + key).value)]));
@@ -693,6 +697,8 @@ return {
   deactivate: deactivateSensors,
   update(status) {
     if (!bridge) return;
+    write("mode", status.mode === "real" ? "REAL" : "DEMO");
+    byId("simulate").disabled = status.mode === "real" || byId("activate").disabled && input === "off";
     write("api", status.api);
     write("rds", status.rds);
     write("wss", status.wss);

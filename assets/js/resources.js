@@ -1,4 +1,5 @@
 import { api, request } from './api-client.js';
+import { labels } from './command-catalog.js';
 
 const $ = id => document.getElementById(id);
 const pathFor = (plural, id) => '/api/' + plural + '/' + encodeURIComponent(id);
@@ -33,9 +34,12 @@ function descriptionFields(values) {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() || null]));
 }
 
-export function mountResources({ selected, user, refresh, onDenied }) {
+export function mountResources({ selected, user, refresh, onDenied, playDemo }) {
   const demoHost = $('user-demos');
   let loaded = 0;
+  const readDemo = (demo, unit) => Promise.all([
+    api.commands(unit.id_vehiculo), request(pathFor('demos', demo.id_demo) + '/movimientos'),
+  ]);
   const write = (path, method, body) => {
     const csrf = user()?.csrf;
     if (!csrf) throw new Error('La sesión no incluye protección CSRF. Vuelve a iniciar sesión.');
@@ -82,9 +86,7 @@ export function mountResources({ selected, user, refresh, onDenied }) {
   async function showMovements(host, demo, unit, generation) {
     const demoPath = pathFor('demos', demo.id_demo);
     try {
-      const [commands, movements] = await Promise.all([
-        api.commands(unit.id_vehiculo), request(demoPath + '/movimientos'),
-      ]);
+      const [commands, movements] = await readDemo(demo, unit);
       if (generation !== loaded) return;
       const list = document.createElement('ol');
       for (const movement of movements) {
@@ -147,6 +149,34 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         const article = document.createElement('article');
         const title = document.createElement('h3');
         title.textContent = demo.nombre;
+        const play = button('Reproducir en DEMO', async () => {
+          play.disabled = true;
+          const target = $('demo-result');
+          try {
+            const [commands, movements] = await readDemo(demo, unit);
+            if (generation !== loaded) return;
+            if (!movements.length) throw new Error('Esta demostración todavía no tiene movimientos.');
+            const available = new Map(commands.filter(item => Number(item.activo) === 1)
+              .map(item => [Number(item.id_comando), Number(item.codigo)]));
+            const steps = [...movements].sort((a, b) => Number(a.orden) - Number(b.orden)).map(movement => ({
+              code: available.get(Number(movement.id_comando)),
+              duration: Number(movement.duracion_ms),
+              gap: Number(movement.pausa_ms ?? 0),
+            }));
+            if (steps.some(({ code, duration, gap }) => !labels[code] ||
+                !Number.isSafeInteger(duration) || duration < 0 || !Number.isSafeInteger(gap) || gap < 0)) {
+              throw new Error('La demostración contiene un movimiento sin comando o duración válida.');
+            }
+            target.textContent = 'Reproduciendo demostración…';
+            const completed = await playDemo(steps);
+            if (generation === loaded) target.textContent = completed ? 'Demostración finalizada.' : 'Demostración detenida.';
+          } catch (error) {
+            if (generation === loaded) target.textContent = error.message;
+            onDenied(error, unit);
+          } finally {
+            play.disabled = false;
+          }
+        });
         const details = document.createElement('details');
         const summary = document.createElement('summary');
         summary.textContent = 'Editar demostración y movimientos';
@@ -166,7 +196,7 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         details.addEventListener('toggle', () => {
           if (details.open && !movements.childNodes.length) void showMovements(movements, demo, unit, generation);
         });
-        article.append(title, details);
+        article.append(title, play, details);
         demoHost.append(article);
       }
     } catch (error) {

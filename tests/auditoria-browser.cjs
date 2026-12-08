@@ -4,6 +4,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 const origin = 'https://vehiculoo-iot.duckdns.org';
+const platform = origin + '/plataforma/';
+const publicOrigin = 'https://carrito-zeta-nine.vercel.app';
 const root = path.resolve(__dirname, '..');
 const formats = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -13,7 +15,7 @@ const commands = Array.from({ length: 9 }, (_, index) => ({
   id_comando: 101 + index, codigo: index + 1, activo: true, nombre: 'Comando ' + (index + 1),
 }));
 
-async function fixture(browser, role) {
+async function fixture(browser, role, { allowPhysical = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 1050 } });
   const page = await context.newPage();
   const unit = { id_vehiculo: 1, nombre: 'Unidad de prueba', modelo: '970 TOP', activo: false };
@@ -44,6 +46,9 @@ async function fixture(browser, role) {
       });
       if (pathname === '/api/control/modo') return respond({ modo: 'REAL' });
       if (pathname === '/api/vehiculos') return respond(state.authorized ? [unit] : []);
+      if (pathname === '/api/demos/8/movimientos') {
+        return respond([{ id_comando: 101, orden: 1, duracion_ms: 250, pausa_ms: 100 }]);
+      }
       if (pathname !== '/api/vehiculos/1' && !pathname.startsWith('/api/vehiculos/1/')) {
         return respond({ detail: 'Sin permiso' }, 403);
       }
@@ -61,9 +66,14 @@ async function fixture(browser, role) {
       if (pathname.endsWith('/historial')) return respond(state.history);
       return respond({ detail: 'Ruta fuera de la prueba' }, 404);
     }
-    const file = path.join(root, pathname === '/' ? 'index.html' : pathname.slice(1));
+    if (!pathname.startsWith('/plataforma/')) return route.fulfill({ status: 404 });
+    const file = path.join(root, pathname.slice('/plataforma/'.length) || 'index.html');
     try {
-      return await route.fulfill({ body: await fs.readFile(file), contentType: formats[path.extname(file)] });
+      let body = await fs.readFile(file);
+      if (allowPhysical && pathname === '/plataforma/assets/js/config.js') {
+        body = body.toString().replace('export const REAL_DEVICE_VERIFIED = false;', 'export const REAL_DEVICE_VERIFIED = true;');
+      }
+      return await route.fulfill({ body, contentType: formats[path.extname(file)] });
     } catch {
       return route.fulfill({ status: 404 });
     }
@@ -102,7 +112,7 @@ const monitorEvent = (state, tipo = 'historial_actualizado') =>
 const ack = id => ({ id_historial: id, codigo: 1, comando: 'AVANZAR', origen: 'ESP8266_ACK' });
 
 async function login(page) {
-  await page.goto(origin);
+  await page.goto(platform);
   const buttons = await page.locator('#login button').allTextContents();
   assert.deepEqual(buttons.map(text => text.trim()), ['Ingresar', 'Continuar como invitado']);
   await page.getByLabel('Correo electrónico').fill('fixture@example.invalid');
@@ -110,6 +120,46 @@ async function login(page) {
   await page.getByRole('button', { name: 'Ingresar' }).click();
   await page.waitForURL('**/dashboard.html');
   await value(page, 'connected', 'Conectado según backend');
+}
+
+async function launcher(browser) {
+  const { context, page, errors } = await fixture(browser, 'USUARIO');
+  let published = false;
+  let statusRequests = 0;
+  const unexpectedRequests = [];
+  await context.route(publicOrigin + '/**', async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/acceso-disponible') {
+      statusRequests += 1;
+      assert.equal(request.method(), 'HEAD');
+      assert.equal(request.postData(), null);
+      assert.equal((await request.allHeaders()).cookie, undefined);
+      return route.fulfill({ status: published ? 200 : 404 });
+    }
+    if (pathname.startsWith('/api/')) unexpectedRequests.push(pathname);
+    const file = path.join(root, pathname === '/' ? 'index.html' : pathname.slice(1));
+    try {
+      return await route.fulfill({ body: await fs.readFile(file), contentType: formats[path.extname(file)] });
+    } catch {
+      return route.fulfill({ status: 404 });
+    }
+  });
+  await page.goto(publicOrigin);
+  const submit = page.getByRole('button', { name: 'Ingresar' });
+  assert.equal(await page.getByLabel('Contraseña').isVisible(), false);
+  await submit.click();
+  await value(page, 'message', 'El acceso con cuenta no está disponible por el momento.');
+  assert.equal(page.url(), publicOrigin + '/');
+  published = true;
+  await submit.click();
+  await page.waitForURL(platform);
+  await page.getByLabel('Contraseña').waitFor();
+  assert.equal(statusRequests, 2);
+  assert.deepEqual(unexpectedRequests, []);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log('Vercel fixture: formulario sólo en AWS y validación sin credenciales de /plataforma/.');
 }
 
 async function admin(browser) {
@@ -127,7 +177,7 @@ async function admin(browser) {
   await page.getByRole('button', { name: 'Cerrar sesión' }).click();
   await page.waitForURL('**/index.html');
   assert.equal((await context.cookies()).some(cookie => cookie.name === 'fixture'), false);
-  await page.goto(origin + '/dashboard.html');
+  await page.goto(platform + 'dashboard.html');
   await page.waitForURL('**/index.html');
   assert.deepEqual(errors, []);
   await context.close();
@@ -135,11 +185,18 @@ async function admin(browser) {
 }
 
 async function operator(browser) {
-  const { context, page, state, errors } = await fixture(browser, 'USUARIO');
+  const { context, page, state, errors } = await fixture(browser, 'USUARIO', { allowPhysical: true });
   await login(page);
   assert.equal(await page.locator('#admin').isVisible(), false);
   assert.equal(await page.evaluate(async () => (await fetch('/api/vehiculos/2')).status), 403);
+  assert.equal(await page.locator('#monitor').evaluate(el => el.open), false);
   await page.waitForFunction(() => document.getElementById('socket').textContent === 'Conectado');
+  await page.getByRole('button', { name: 'Reproducir en DEMO' }).click();
+  await value(page, 'demo-result', 'Demostración finalizada.');
+  await value(page, 'summary-requested', 'AVANZAR');
+  assert.deepEqual(state.orders, []);
+  assert.equal(await page.locator('#history tr').count(), 0);
+  assert.equal(await page.locator('#local-log tr').count(), 1);
   await page.locator('select#mode').selectOption('real');
   const arm = page.locator('#context #arm');
   const movement = page.locator('#panel-manual').getByRole('button', { name: 'Avanzar', exact: true });
@@ -154,17 +211,40 @@ async function operator(browser) {
   state.history = [ack(5)];
   monitorEvent(state);
   await value(page, 'reported', 'AVANZAR · ESP8266_ACK');
+  await value(page, 'summary-confirmed', 'AVANZAR');
   monitorEvent(state);
+  const panelUrl = page.url();
+  const canvas = await page.locator('#scene canvas').elementHandle();
   await page.getByRole('button', { name: 'Gestos', exact: true }).click();
   await value(page, 'mode-label', 'REAL · desarmado');
+  assert.equal(page.url(), panelUrl);
+  assert.equal(await canvas.evaluate(el => el === document.querySelector('#scene canvas')), true);
+  await page.locator('#monitor summary').click();
+  assert.equal(await page.locator('#history tr').first().isVisible(), true);
   assert.deepEqual(state.orders.map(order => order.id_comando), [101, 109]);
   assert.equal(new Set(state.orders.map(order => order.clave)).size, 2);
   assert.equal(await page.locator('#history tr').count(), 1);
   assert.equal(state.monitorCount, 1);
   assert.equal(state.controlCount, 1);
+  await page.getByRole('button', { name: 'Giroscopio', exact: true }).click();
+  assert.equal(await page.locator('#panel-sensor').getByRole('button', { name: 'Simular en escritorio' }).isDisabled(), true);
+  await page.getByRole('button', { name: 'Voz', exact: true }).click();
+  const voice = page.locator('#panel-voice');
+  await voice.locator('#arm').click();
+  await voice.getByText('Probar con texto', { exact: true }).click();
+  await voice.locator('#test-phrase').fill('Avanzar');
+  await voice.getByRole('button', { name: 'Interpretar', exact: true }).click();
+  assert.equal(await voice.locator('#confirm').isDisabled(), true);
+  assert.match(await voice.locator('#control-message').innerText(), /La prueba de texto no envía órdenes/);
+  assert.equal(state.orders.length, 2);
   state.sockets.control.close({ code: 1001, reason: 'Cierre de prueba' });
   await value(page, 'control-wss', 'Desconectado');
   assert.equal(await arm.isDisabled(), true);
+  await page.waitForFunction(() => document.getElementById('control-wss').textContent.includes('9 comandos'));
+  assert.equal(state.controlCount, 2);
+  assert.equal(state.monitorCount, 1);
+  assert.equal(await page.locator('#mode-label').innerText(), 'REAL · desarmado');
+  assert.equal(state.orders.length, 2);
 
   state.online = false;
   state.history = [ack(6), ack(5)];
@@ -198,7 +278,7 @@ async function guest(browser) {
       return stream;
     };
   });
-  await page.goto(origin + '/dashboard.html?guest=1');
+  await page.goto(platform + 'dashboard.html?guest=1');
   await value(page, 'monitored-unit', 'Unidad de prueba');
   const twin = await page.locator('#scene canvas').elementHandle();
   const monitor = await page.locator('#monitor').elementHandle();
@@ -206,6 +286,9 @@ async function guest(browser) {
   const manual = page.locator('#panel-manual');
   await manual.getByRole('button', { name: 'Avanzar', exact: true }).click();
   await value(page, 'reported', 'AVANZAR · DEMO');
+  await value(page, 'summary-requested', 'AVANZAR');
+  await page.locator('#monitor summary').click();
+  assert.equal(await page.locator('#local-log tr').first().isVisible(), true);
   await page.getByRole('button', { name: 'Giroscopio', exact: true }).click();
   const sensor = page.locator('#panel-sensor');
   await sensor.getByRole('button', { name: 'Simular en escritorio' }).click();
@@ -246,6 +329,11 @@ async function guest(browser) {
 async function expiry(browser) {
   const { context, page, state, errors } = await fixture(browser, 'USUARIO');
   await login(page);
+  await page.locator('select#mode').selectOption('real');
+  await value(page, 'control-wss', 'Catálogo WSS · 9 comandos · solo consulta');
+  assert.equal(await page.locator('#arm').isDisabled(), true);
+  assert.equal(await page.locator('#context #stop').isDisabled(), true);
+  assert.deepEqual(state.orders, []);
   state.revoked = true;
   await page.waitForFunction(() => document.getElementById('socket').textContent === 'Conectado');
   monitorEvent(state);
@@ -253,7 +341,7 @@ async function expiry(browser) {
   assert.match(await page.locator('#message').innerText(), /Tu sesión terminó/);
   assert.deepEqual(errors, []);
   await context.close();
-  console.log('USUARIO fixture: expiración REST 401, salida del tablero y aviso al volver al acceso.');
+  console.log('USUARIO fixture: control físico desarmado por defecto, expiración REST 401 y salida del tablero.');
 }
 
 (async () => {
@@ -265,6 +353,7 @@ async function expiry(browser) {
     ],
   });
   try {
+    await launcher(browser);
     await admin(browser);
     await operator(browser);
     await expiry(browser);

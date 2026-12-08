@@ -53,6 +53,7 @@ function showSimulation(message) {
   ui.setSimulation({
     armed: commands.armed,
     ready: Boolean(session?.tracker) && preparation === null,
+    real: bridge?.status().mode === 'real',
   }, message);
 }
 
@@ -185,7 +186,7 @@ ui.startButton.addEventListener('click', async () => {
     currentSession.tracker = tracker;
     ui.setTrackingStatus('Detección local activa');
     ui.setHands([]);
-    showSimulation('Muestra una palma recta y pulsa Armar simulación.');
+    showSimulation('Muestra una palma recta y habilita el control por gestos.');
     ui.log('Detector de manos listo.');
   } catch (error) {
     if (!signal.aborted) {
@@ -247,7 +248,7 @@ function updatePreparation(hands, observation, aspectRatio, now) {
     ui.setCalibrationStatus('Postura neutra calibrada');
     ui.log('Postura neutra calibrada.');
     if (stage.armAfter) startPreparation('arm');
-    else showSimulation('Postura guardada. Pulsa Armar simulación.');
+    else showSimulation('Postura guardada. Habilita el control por gestos.');
     return;
   }
 
@@ -266,7 +267,7 @@ function updatePreparation(hands, observation, aspectRatio, now) {
   commands.arm(now);
   commands.update(observation, now);
   showSimulation('Armada. Mantén la palma recta un instante.');
-  ui.log('Simulación local armada.');
+  ui.log('Control por gestos armado.');
   watchdog = setInterval(() => showTemporalEvent(commands.tick(performance.now())), 25);
 }
 
@@ -298,7 +299,7 @@ ui.controlModeSelect.addEventListener('change', () => {
   if (mode === 'auto' || next === 'auto') neutral = null;
   mode = next;
   ui.setCalibrationStatus(neutral ? 'Postura neutra calibrada' : 'Postura sin calibrar');
-  showSimulation('Muestra una palma recta y pulsa Armar simulación.');
+  showSimulation('Muestra una palma recta y habilita el control por gestos.');
 });
 
 ui.sensitivitySelect.addEventListener('change', () => {
@@ -355,8 +356,10 @@ return {
   update(status) {
     if (!bridge) return;
     if (status.method === 'vision') {
+      showSimulation();
       ui.setWsState(status.wss === 'Conectado' ? 'open' : 'disconnected');
-      root.getElementById('connect-wss').textContent = 'Ver conexión WSS';
+      ui.wsButton.disabled = false;
+      ui.wsButton.textContent = 'Ver unidad y estado';
       root.getElementById('api-status').textContent = status.api;
       root.getElementById('rds-status').textContent = status.rds;
       for (const [id, value] of Object.entries({

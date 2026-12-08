@@ -1,6 +1,7 @@
 {
   "cleanUrls": false,
   "rewrites": [
+    { "source": "/acceso-disponible", "destination": "https://vehiculoo-iot.duckdns.org/plataforma/" },
     { "source": "/backend-health", "destination": "https://vehiculoo-iot.duckdns.org/health" },
     { "source": "/api/auth/:action(login|logout)", "destination": "https://vehiculoo-iot.duckdns.org/api/auth/:action" },
     { "source": "/api/me", "destination": "https://vehiculoo-iot.duckdns.org/api/me" },
